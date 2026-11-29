@@ -50,3 +50,6 @@ dataset/
 
 # Logos the README shows
 !/assets/logos/*.png
+
+# Local virtualenvs
+.venv*/
