@@ -20,23 +20,33 @@ env/
 *.swp
 .DS_Store
 
-# Simulation outputs
+# Profiler outputs
+vllm_traces_tp/
+*.trace.json
+*.pt.trace.json
+hierarchy_output.json
+
+# Databases / large artifacts
+*.db
+*.db-journal
+*.csv
+*.png
+*.pdf
+*.pkl
+
+# Local working dirs (root-level scratch; the package's own tests live in doolyprof/tests/)
+local/
+/tests/
+
+# CLAUDE / agent files
+.claude/
+CLAUDE.md
+
+# Simulation outputs (DoolySim)
 results/
 cache/
 core/cache/
 dataset/
 
-# Databases / large artifacts
-*.db
-*.db-journal
-*.pkl
-*.csv
-*.png
-*.pdf
-
-# Local working dirs
-local/
-
-# CLAUDE / agent files
-.claude/
-CLAUDE.md
+# Logos the README shows
+!/assets/logos/*.png

@@ -1,84 +1,54 @@
-# DoolySim
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dooly-project/dooly/main/assets/logos/dooly-logo-dark.png">
+    <img alt="Dooly" src="https://raw.githubusercontent.com/dooly-project/dooly/main/assets/logos/dooly-logo-light.png" width=55%>
+  </picture>
+</p>
 
-A discrete-event simulator for vLLM LLM-inference serving.
+<h3 align="center">
+Configuration-Agnostic, Redundancy-Aware Profiling for LLM Inference Simulation
+</h3>
 
-`DoolySim` predicts end-to-end serving performance (latency, throughput, per-request TPOT/TTFT) by emulating vLLM's scheduler with learned latency models. 
-It consumes a profiling database produced by [`DoolyProf`](https://github.com/dooly-project/doolyprof) and uses regression models to predict each step's latency without running the model on a GPU.
+<p align="center">
+| <a href="https://dooly-project.github.io"><b>Website</b></a> | <a href="https://arxiv.org/abs/2605.07985"><b>Paper</b></a> | <a href="https://huggingface.co/datasets/dooly-project/DoolyDB"><b>DoolyDB</b></a> |
+</p>
 
-The scheduler emulation uses real vLLM scheduler code under the hood, so the batching decisions match production vLLM exactly.
+Dooly provides a profiler that **automatically finds the set of operations** called by your deployment configuration (hardware, attention backend, model, parallelism),
+and **reduces profiling time by re-using profiles** from the [DoolyDB](https://huggingface.co/datasets/dooly-project/DoolyDB).
+As an example use case, we also provide a simulator (DoolySim) that predicts LLM serving performance across deployment configurations.
+
+- **DoolyProf** ([`doolyprof/`](doolyprof/README.md)): our per-operation granularity profiler used to populate DoolyDB
+- **DoolySim** ([`doolysim/`](doolysim/README.md)): emulates the source serving engine's scheduling logic and replaces GPU compute with latency predictions from models trained from DoolyDB
+
+Check our paper at [Dooly: Configuration-Agnostic, Redundancy-Aware Profiling for LLM Inference Simulation](https://arxiv.org/abs/2605.07985) (NeuRIPS 2026).
 
 ## Installation
 
+Requires Linux, Python 3.11 to 3.14, and an NVIDIA GPU with driver 580 or newer (CUDA 13.0).
+DoolySim runs on the CPU and uses no GPU, but vLLM's CUDA build still needs the NVIDIA driver to
+import. We test with vLLM 0.33.0, PyTorch 2.14.0 and Python 3.11, the versions
+`requirements.txt` installs.
+
 ```bash
-git clone https://github.com/dooly-project/doolysim.git
-cd doolysim
+git clone https://github.com/dooly-project/dooly.git
+cd dooly
 pip install -r requirements.txt
 ```
 
-## Configuration
+Profiling also needs a CUDA toolkit (nvcc) of the CUDA version PyTorch is built for, with
+`CUDA_HOME` pointing at it (e.g. `/usr/local/cuda-13.0`): FlashInfer, which vLLM uses, compiles
+some kernels the first time they are used. The Docker image
+([doolyprof/README.md](doolyprof/README.md#run-with-docker)) has everything.
 
-`DoolySim` reads two paths repeatedly; set them once as environment variables to avoid passing them on every CLI call:
+## Getting started
 
-```bash
-export DOOLYSIM_DB_PATH=/path/to/dooly_data.db        # profiling database
-export DOOLYSIM_CACHE_DIR=/path/to/prediction_cache/  # regression cache
-```
-
-Every CLI also accepts `--db-path` and `--cache-dir` explicitly, which override the env vars.
-
-## Quick start
-
-### 1. Train models, generate prediction cache
-
-```bash
-python -m doolysim.estimator \
-    --model meta-llama/Llama-3.1-8B \
-    --backend FLASHINFER \
-    --tp-size 1 \
-    --topology DGX \
-    --cache-dir ./cache/tp1/llama-3.1-8b \
-    --train-comm
-```
-
-A profiling database may hold several deployments of one model (different TP degree, model dtype or KV-cache dtype). `--tp-size`, `--dtype` and `--kv-cache-dtype` select which one to train on; they default to all rows, bf16 and `auto` respectively, mirroring the profiler's defaults.
-
-This trains Random Forest regression models from the profiled data, generates predictions across common input ranges, and writes both `.pkl` (for retraining) and `.csv` (for instant simulation loading) artifacts into `--cache-dir`.
-
-### 2. Generate workload
-If you want to run the simulator on a real conversational workload, regenerate from the openchat ShareGPT-4 dataset:
-
-```bash
-python -m simulator.tools.generate_openchat_sharegpt4_dataset \
-    --output example_workloads/openchat-1rps.jsonl \
-    --num-requests 100 \
-    --arrival-rate 1.0 \
-    --tokenizer meta-llama/Llama-3.1-8B \
-    --max-input-len 2048 \
-    --max-output-len 512
-```
-
-The script downloads the openchat-sharegpt4 dataset from Hugging Face, tokenizes each conversation, samples Poisson arrivals at `--arrival-rate` requests/sec, and writes a JSONL file with `{request_id, prompt, prompt_len, output_len, arrival_time}` per line.
-
-A second generator, `simulator.tools.generate_sharegpt_dataset`, accepts a local ShareGPT JSON file via `--sharegpt-path` with the same output schema.
-
-
-### 3. Run a simulation
-
-```bash
-python -m doolysim.cli \
-    --model meta-llama/Llama-3.1-8B \
-    --backend FLASHINFER \
-    --load-dataset dataset.jsonl
-```
-
-The simulator prints per-request latency, throughput, and aggregate metrics.
-
-Useful flags:
-- `--dtype` / `--kv-cache-dtype`: model dtype and KV-cache dtype of the deployment (vLLM literals, default `auto`). They configure the emulated engine and select the matching profiled rows, so an fp8-KV-cache deployment uses the attention latencies profiled with an fp8 cache
-- `--use-vllm-dataset`: use vLLM's RandomDataset for reproducible workloads
-- `--load-dataset PATH`: replay a saved JSONL request dataset
-- `--export-json PATH`: emit results in vLLM's benchmark format for comparison
-- `--show-per-request`: show per-request latency breakdown
+- **Profile a model** with DoolyProf: [doolyprof/README.md](doolyprof/README.md). The quickest
+  way is the Docker image and `docker/dooly-docker.sh` ([docker/README.md](docker/README.md));
+  the installed packages work too.
+- **Simulate serving** with DoolySim: [doolysim/README.md](doolysim/README.md).
+- **Reuse and share profiles** with [DoolyDB](https://huggingface.co/datasets/dooly-project/DoolyDB):
+  import it before profiling so that only what it does not have yet is measured, and send what
+  you add as a pull request ([how](docs/how-to-contribute.md)).
 
 ## ns-3 network backend (experimental)
 
@@ -100,37 +70,40 @@ result schemas and what the model does and does not capture.
 ## Repository layout
 
 ```
-doolysim/
-└── doolysim/             # python package (import as `doolysim.X`)
-    ├── core/             # DoolySim main loop + predictor
-    ├── emulator/         # fake vLLM components for CPU-only scheduling
-    ├── benchmark/        # measurement + simulation runners
-    ├── analysis/         # result summarization
-    ├── tools/            # dataset generation + alt latency predictor
-    ├── cli.py            # `python -m doolysim.cli`
-    ├── estimator.py      # `python -m doolysim.estimator`
-    ├── network/          # ns-3 runner + analytical ring model
-    └── utils.py
-├── ns3_backend/          # dooly-collective ns-3 scenario (C++), build scripts
-├── examples/network/     # topology files for the ns-3 backend
-├── tests/                # pytest suite
-└── example_workload      # example sharegpt4 workload at 1rps
+dooly/
+├── doolyprof/          # DoolyProf (import as `doolyprof.X`)
+│   ├── tracer/         # taint propagation through PyTorch ops
+│   ├── profiler/       # layer profiling and operation capture
+│   └── run/            # entry points: run-tracer, run-profiler, run-e2e
+├── doolysim/           # DoolySim (import as `doolysim.X`)
+│   ├── core/           # simulation loop and step-latency predictor
+│   ├── emulator/       # fake CUDA/vLLM pieces for running vLLM's scheduler on the CPU
+│   ├── benchmark/      # real-vLLM measurement and simulation runners
+│   ├── analysis/       # result summaries
+│   ├── tools/          # workload generation and an alternative predictor
+│   ├── network/        # ns-3 runner + analytical ring model
+│   ├── cli.py          # `python -m doolysim.cli`
+│   └── estimator.py    # `python -m doolysim.estimator`
+├── ns3_backend/        # dooly-collective ns-3 scenario (C++), build scripts
+├── tests/              # pytest suite (ns-3 backend)
+├── docker/             # Docker image recipe, runner script (dooly-docker.sh), example.sh, docs
+└── examples/
+    ├── network/        # topology files for the ns-3 backend
+    ├── traces/         # example tainted traces (output of run-tracer, input of run-profiler)
+    └── workload/       # example workload for DoolySim: openchat ShareGPT-4 at 1 request/s
 ```
 
 ## Citation
-
 ```
 @misc{kim2026doolyconfigurationagnosticredundancyawareprofiling,
-      title={Dooly: Configuration-Agnostic, Redundancy-Aware Profiling for LLM Inference Simulation},
+      title={Dooly: Configuration-Agnostic, Redundancy-Aware Profiling for LLM Inference Simulation}, 
       author={Joon Ha Kim and Geon-Woo Kim and Anoop Rachakonda and Daehyeok Kim},
       year={2026},
       eprint={2605.07985},
       archivePrefix={arXiv},
       primaryClass={cs.DC},
-      url={https://arxiv.org/abs/2605.07985},
+      url={https://arxiv.org/abs/2605.07985}, 
 }
 ```
-
 ## License
-
 MIT — see [LICENSE](./LICENSE).

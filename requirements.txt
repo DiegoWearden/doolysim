@@ -1,12 +1,15 @@
-# Direct dependencies for doolysim.
-# Versions left unpinned so pip can resolve against your stack.
-# Tested with PyTorch 2.9.1+, vLLM 0.17.x, scikit-learn 1.5+.
+# What DoolyProf and DoolySim need, at the versions they are tested with: vLLM 0.33.0 and
+# PyTorch 2.14.0 on Python 3.11 and an NVIDIA driver 580 or newer (CUDA 13.0). vLLM installs the
+# rest of its own dependencies, FlashInfer included. docker/requirements.txt lists every package
+# in the Docker image at its exact version.
 
-torch>=2.9.1
-vllm==0.17.1
-scikit-learn>=1.5.0
+vllm==0.33.0
+torch==2.14.0
+transformers==5.20.2
 numpy
-pandas
 tqdm
-matplotlib
-attrs
+einops
+nvidia-ml-py
+pandas        # DoolySim: doolysim.estimator trains its latency models with these
+scikit-learn
+attrs         # DoolySim: doolysim/request.py
