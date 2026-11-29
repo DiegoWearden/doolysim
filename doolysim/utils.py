@@ -107,6 +107,9 @@ class SimulationStep:
     waiting_count: int
     running_count: int
 
+    # Collective-communication share of elapsed_time_ms (0 when TP=1)
+    comm_time_ms: float = 0.0
+
 
 class SimulationResult:
     """Results from a simulation run with export capabilities."""

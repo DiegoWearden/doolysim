@@ -118,6 +118,18 @@ def main():
     parser.add_argument("--batch-composition-output", type=str,
                        help="Output path for batch composition JSON file")
 
+    # Network backend ######################################################
+    parser.add_argument("--network-backend", choices=["profile", "ns3"], default="profile",
+                        help="Collective latency source: profiled measurements (default) or ns-3 simulation")
+    parser.add_argument("--network-config", type=str, default=None,
+                        help="ns-3 topology JSON (e.g. examples/network/ring-8.json); required for --network-backend ns3")
+    parser.add_argument("--network-algorithm", type=str, default="ring",
+                        help="Collective algorithm for the ns-3 backend")
+    parser.add_argument("--ns3-bin", type=str, default=None,
+                        help="Path to dooly-collective (default: $DOOLYSIM_NS3_BIN or ns3_backend/build)")
+    parser.add_argument("--export-breakdown", type=str, default=None,
+                        help="Write per-iteration compute/communication time to this CSV")
+
     # Fallback ################################################
     parser.add_argument("--fallback-duration-ms", type=float, default=0.0,
                        help="Fallback step duration in ms if models fail to load")
@@ -182,6 +194,11 @@ def main():
     print(f"DB path: {args.db_path}")
     print()
 
+    from .network.factory import build_network_backend
+    network_backend = build_network_backend(
+        args.network_backend, args.network_config, algorithm=args.network_algorithm,
+        seed=args.seed, binary=args.ns3_bin, tp=args.tp)
+
     # Create simulator first (so we have tokenizer for loading dataset)
     simulator = DoolySim(
         step_duration_ms=args.fallback_duration_ms,
@@ -203,6 +220,7 @@ def main():
         engine=args.engine,
         tensor_parallel_size=args.tp,  # Set TP size for profiling and simulation
         cpu_overhead=args.cpu_overhead_ms,
+        network_backend=network_backend,
     )
 
     simulator.dump_config()
@@ -273,6 +291,17 @@ def main():
 
     # Print results
     print_summary(result, show_per_request=args.show_per_request)
+
+    if args.export_breakdown:
+        import csv
+        with open(args.export_breakdown, "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(["step_id", "sim_time_ms", "tokens", "total_ms", "comm_ms", "other_ms"])
+            for s in result.steps:
+                w.writerow([s.step_id, s.sim_time_ms, s.total_tokens_scheduled, s.elapsed_time_ms,
+                            s.comm_time_ms, s.elapsed_time_ms - s.comm_time_ms])
+    if network_backend is not None:
+        print(f"ns-3 runs: {network_backend.runs}")
 
     # Export CSV files if requested
     if args.export_csv:
