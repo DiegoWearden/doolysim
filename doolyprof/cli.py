@@ -41,7 +41,7 @@ TRACER = os.path.join(ROOT, "run", "run-tracer.py")
 PROFILER = os.path.join(ROOT, "run", "run-profiler.py")
 SUITES = ["tracer_ops", "taint_parse", "signature_fields", "op_args", "triton_scope", "taint_config_cache",
           "moe_routing", "compile_wrapper", "subprocess_result", "dp_ep_emulation", "sp_moe_emulation",
-          "comm_emulation", "profiles", "cli_run"]
+          "comm_emulation", "profiles", "cli_run", "cpu_pin"]
 
 
 def _script(path, args, log=None):

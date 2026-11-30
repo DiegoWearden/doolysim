@@ -365,6 +365,11 @@ The summary line then also says how many collective measurements were stored, e.
   the label yourself.
 - Groups larger than the number of GPUs you gave are skipped with a warning.
 - Communication is measured within one machine only.
+- Each measurement includes the CPU's launch of the call, so while it measures, each rank's
+  thread runs only on physical CPU cores no other rank uses (its share of the idle cores close
+  to its GPU, read from the machine's CPU topology). Two ranks on the two hyperthreads of one
+  core would make small collectives look up to twice as slow. The log names each rank's CPUs
+  (`timing thread limited to ...`); `DOOLY_COMM_PIN_CPUS=0` turns this off.
 
 ---
 
