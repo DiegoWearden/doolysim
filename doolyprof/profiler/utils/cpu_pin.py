@@ -14,7 +14,8 @@ ranks can then never share a core, while each thread can still move between the 
 share, so the scheduler can take it off a CPU that kernel work or another program wants. (A
 thread pinned to one CPU cannot move: it measured a steady 1-4 us slower on a busy host and
 picked up bursts of 50 us when another task ran next to it.) Each share prefers idle cores local
-to the rank's GPU. Everything is read from the running system, not from a list of machines:
+to the rank's GPU; a rank left without such a core takes the best free core of any kind, so the
+ranks still never share one. Everything is read from the running system, not from a list of machines:
 
 - the CPUs the process may use (``os.sched_getaffinity``, so taskset, cgroup and container
   CPU limits are respected);
@@ -149,12 +150,11 @@ def host_id():
 
 
 def core_preferences(allowed, local, busy, core_of=physical_core):
-    """The physical cores this process may run on that are worth using, best first.
+    """The physical cores this process may run on, best first, as ``[kind, core]`` pairs.
 
-    Cores whose hardware threads are all idle come before busy ones (a busy sibling slows a
-    rank as much as another rank would), cores local to the GPU before others. Only the best
-    of these four kinds that exists is returned, so a rank's share never mixes local and remote
-    cores, or idle and busy ones. Each core is a sorted tuple of its CPUs."""
+    ``kind`` is ``[busy, remote]``: cores whose hardware threads are all idle come before busy
+    ones (a busy sibling slows a rank as much as another rank would), cores local to the GPU
+    before others, then the less busy first. Each core is a sorted list of its CPUs."""
     cores = {}
     for cpu in allowed:
         cores.setdefault(core_of(cpu), set()).add(cpu)
@@ -165,36 +165,47 @@ def core_preferences(allowed, local, busy, core_of=physical_core):
         near = local is None or bool(set(core) & local)
         ranked.append(((not idle, not near), 0.0 if idle else round(sum(load), 2), core[0], core))
     ranked.sort()
-    best = ranked[0][0] if ranked else None
-    return [list(r[3]) for r in ranked if r[0] == best]
+    return [[list(r[0]), list(r[3])] for r in ranked]
 
 
 def assign_core_sets(ranks):
     """Each rank's share of physical cores, from every rank's ``(host, preferences)``.
 
-    Ranks on one host never share a core: in rounds, each rank takes its best core no other rank
-    has taken (the rank with the fewest cores to choose from first, then in rank order), until
-    no rank finds one. Every rank runs this on the same input, so they all agree. A rank with no
-    core gets an empty list."""
+    Ranks on one host never share a core. In rounds, each rank takes its next core of its best
+    kind (``core_preferences``) that no other rank has taken (the rank with the fewest such
+    cores first, then in rank order), until no rank finds one; so a share never mixes idle and
+    busy, or local and remote cores. A rank left with none then takes its best free core of any
+    kind. Every rank runs this on the same input, so they all agree. A rank with no core left
+    gets an empty list."""
+    best = []
+    for _, prefs in ranks:
+        prefs = prefs or []
+        best.append([tuple(core) for kind, core in prefs if kind == prefs[0][0]])
     shares = [[] for _ in ranks]
     taken = {}
     nexts = [0] * len(ranks)
-    order = sorted(range(len(ranks)), key=lambda r: (len(ranks[r][1] or ()), r))
+    order = sorted(range(len(ranks)), key=lambda r: (len(best[r]), r))
     progress = True
     while progress:
         progress = False
         for r in order:
-            host, prefs = ranks[r]
-            prefs = prefs or ()
-            used = taken.setdefault(host, set())
-            while nexts[r] < len(prefs) and tuple(prefs[nexts[r]]) in used:
+            used = taken.setdefault(ranks[r][0], set())
+            while nexts[r] < len(best[r]) and best[r][nexts[r]] in used:
                 nexts[r] += 1
-            if nexts[r] < len(prefs):
-                core = tuple(prefs[nexts[r]])
-                used.add(core)
-                shares[r].append(core)
+            if nexts[r] < len(best[r]):
+                used.add(best[r][nexts[r]])
+                shares[r].append(best[r][nexts[r]])
                 nexts[r] += 1
                 progress = True
+    for r in order:  # no core of its best kind left: the best free core of any kind
+        if shares[r]:
+            continue
+        used = taken.setdefault(ranks[r][0], set())
+        for _, core in ranks[r][1] or []:
+            if tuple(core) not in used:
+                used.add(tuple(core))
+                shares[r].append(tuple(core))
+                break
     return shares
 
 
@@ -245,7 +256,9 @@ def limit_comm_rank(cpu_group, rank, log=_say):
         return None
     limit = CoreLimit(cpus)
     limit.settle()
-    near = f"local to GPU {mine[2]}" if mine[3] else "GPU locality unknown"
+    kind = {tuple(core): k for k, core in mine[1]}[share[0]]
+    what = ("busy when sampled, " if kind[0] else "idle, ") + (
+        "not local to GPU" if kind[1] else "local to GPU" if mine[3] else "GPU locality unknown")
     log(f"[COMM] rank {rank}: timing thread limited to {len(share)} physical cores no other rank "
-        f"uses, CPUs {format_cpus(cpus)} ({near}; {len(mine[4])} CPUs allowed)")
+        f"uses, CPUs {format_cpus(cpus)} ({what} {mine[2]}; {len(mine[4])} CPUs allowed)")
     return limit

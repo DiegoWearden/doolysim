@@ -1,6 +1,7 @@
 """The communication profiler gives each rank's timing thread physical CPU cores of its own
 (doolyprof/profiler/utils/cpu_pin.py): ranks on one host never share a core, idle cores local
-to the GPU come first, and the thread's own CPU mask comes back afterwards.
+to the GPU come first (a rank left without one takes a busy core no other rank has), and the
+thread's own CPU mask comes back afterwards.
 
 Runs directly: ``python doolyprof/tests/cpu_pin_test.py``. CPU only; the tests that limit real
 threads need Linux and at least two physical cores, and say SKIP otherwise.
@@ -25,26 +26,30 @@ def test_cpulist_round_trip():
     assert cpu_pin.parse_cpulist(cpu_pin.format_cpus({3, 1, 9, 10})) == {1, 3, 9, 10}
 
 
-def test_preferences_keep_only_the_best_kind():
+IDLE_NEAR, IDLE_FAR, BUSY_NEAR = [False, False], [False, True], [True, False]
+
+
+def test_preferences_idle_then_local_then_least_busy():
     busy = {c: 0.0 for c in range(8)}
-    # all idle: the GPU-local cores only
-    assert cpu_pin.core_preferences(set(range(8)), {2, 3, 6, 7}, busy, core_of=CORE_OF) == [[2, 6], [3, 7]]
-    # another thread spins next to CPU 2: core (2,6) is no longer idle, so only (3,7) is local and idle
-    busy[6] = 0.9
-    assert cpu_pin.core_preferences(set(range(8)), {2, 3, 6, 7}, busy, core_of=CORE_OF) == [[3, 7]]
-    # no local core idle: idle cores elsewhere
-    busy[7] = 0.9
-    assert cpu_pin.core_preferences(set(range(8)), {2, 3, 6, 7}, busy, core_of=CORE_OF) == [[0, 4], [1, 5]]
-    # locality unknown: every idle core
-    assert cpu_pin.core_preferences(set(range(8)), None, {}, core_of=CORE_OF) == [[0, 4], [1, 5], [2, 6], [3, 7]]
+    busy[6] = 0.9  # another thread spins next to CPU 2
+    got = cpu_pin.core_preferences(set(range(8)), {2, 3, 6, 7}, busy, core_of=CORE_OF)
+    assert got == [[IDLE_NEAR, [3, 7]], [IDLE_FAR, [0, 4]], [IDLE_FAR, [1, 5]], [BUSY_NEAR, [2, 6]]], got
+    # locality unknown: every idle core counts as near
+    got = cpu_pin.core_preferences(set(range(8)), None, {}, core_of=CORE_OF)
+    assert got == [[IDLE_NEAR, [c, c + 4]] for c in range(4)], got
 
 
 def test_preferences_respect_allowed_cpus():
-    assert cpu_pin.core_preferences({5, 6}, None, {}, core_of=CORE_OF) == [[1, 5], [2, 6]]
+    got = cpu_pin.core_preferences({5, 6}, None, {}, core_of=CORE_OF)
+    assert got == [[IDLE_NEAR, [1, 5]], [IDLE_NEAR, [2, 6]]], got
+
+
+def near(*cores):
+    return [[IDLE_NEAR, list(c)] for c in cores]
 
 
 def test_ranks_on_one_host_split_the_cores():
-    prefs = [[1, 5], [3, 7], [0, 4], [2, 6]]
+    prefs = near((1, 5), (3, 7), (0, 4), (2, 6))
     got = cpu_pin.assign_core_sets([("host-a", prefs), ("host-a", prefs)])
     assert got == [[(1, 5), (0, 4)], [(3, 7), (2, 6)]], got
     # on another host every core is free again
@@ -52,15 +57,28 @@ def test_ranks_on_one_host_split_the_cores():
     assert got == [[(1, 5), (3, 7)], [(1, 5), (3, 7)]], got
 
 
+def test_a_share_keeps_to_the_best_kind():
+    prefs = near((1, 5), (3, 7)) + [[IDLE_FAR, [0, 4]], [BUSY_NEAR, [2, 6]]]
+    got = cpu_pin.assign_core_sets([("h", prefs), ("h", prefs)])
+    assert got == [[(1, 5)], [(3, 7)]], got
+
+
+def test_rank_without_a_core_of_its_best_kind_takes_a_busy_one():
+    # one idle core (the other was busy when sampled, e.g. the engine's own thread): two ranks
+    prefs = near((1, 5)) + [[BUSY_NEAR, [3, 7]]]
+    got = cpu_pin.assign_core_sets([("h", prefs), ("h", prefs)])
+    assert got == [[(1, 5)], [(3, 7)]], got
+
+
 def test_rank_with_fewer_choices_goes_first():
-    many = [[1, 5], [3, 7]]
-    few = [[1, 5]]  # e.g. a container limited to CPU 5
+    many = near((1, 5), (3, 7))
+    few = near((1, 5))  # e.g. a container limited to CPU 5
     got = cpu_pin.assign_core_sets([("h", many), ("h", few)])
     assert got == [[(3, 7)], [(1, 5)]], got
 
 
 def test_no_core_left_or_no_information():
-    one = [[1, 5]]
+    one = near((1, 5))
     got = cpu_pin.assign_core_sets([("h", one), ("h", one), (None, None)])
     assert got == [[(1, 5)], [], []], got
 
