@@ -7,6 +7,11 @@ looking up a profiled latency.
 
 ## Build
 
+Works on Linux and macOS. Prerequisites: `git`, `cmake` >= 3.20, `python3` and a
+C++20 compiler (g++ >= 10 on Linux, Apple clang >= 14 on macOS); `ninja` is
+used if present. Install them with `sudo apt install build-essential cmake
+ninja-build git` or `brew install cmake ninja`.
+
 ```bash
 ns3_backend/setup_ns3.sh     # clone + build + install a minimal ns-3.49 into ~/ns-3-dev
 ns3_backend/build.sh         # build ns3_backend/build/dooly-collective against it

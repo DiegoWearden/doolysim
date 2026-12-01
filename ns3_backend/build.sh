@@ -12,7 +12,13 @@ if [ ! -d "$NS3_PREFIX" ]; then
     exit 1
 fi
 
-cmake -S "$HERE" -B "$HERE/build" -G Ninja -DCMAKE_PREFIX_PATH="$NS3_PREFIX" \
+# Use Ninja when installed (Linux and macOS); otherwise CMake's default generator.
+# A build directory keeps the generator it was first configured with.
+GEN=()
+if command -v ninja >/dev/null 2>&1 && [ ! -f "$HERE/build/CMakeCache.txt" ]; then
+    GEN=(-G Ninja)
+fi
+cmake -S "$HERE" -B "$HERE/build" ${GEN[@]+"${GEN[@]}"} -DCMAKE_PREFIX_PATH="$NS3_PREFIX" \
     -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-cmake --build "$HERE/build"
+cmake --build "$HERE/build" --parallel
 echo "built $HERE/build/dooly-collective"

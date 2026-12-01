@@ -29,6 +29,13 @@ simulator use the GPU and engine given with `--device` and `--engine`, by defaul
 the database has for the deployment; collectives use the topology given with `--topology`, by
 default the one the deployment's collectives were recorded under.
 
+## Network backends
+
+Collective latencies can come from the profiled database (default) or from an ns-3
+simulation of a described network: `--network-backend ns3 --network-config
+examples/network/ring-8.json`. See [docs/network-backend.md](../docs/network-backend.md) and
+[docs/ns3-synchronization.md](../docs/ns3-synchronization.md).
+
 ## Quick start
 
 ### 1. Train models and generate the prediction cache

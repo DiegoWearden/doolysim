@@ -8,13 +8,17 @@
 #   NS3_VERSION  git tag to build            (default ns-3.49)
 #   NS3_DIR      where to clone ns-3         (default ~/ns-3-dev)
 #   NS3_PREFIX   where to install ns-3       (default $NS3_DIR/install)
-#   JOBS         parallel compile jobs       (default nproc)
+#   JOBS         parallel compile jobs       (default: CPU count)
+#
+# Works on Linux and macOS. Needs git, cmake, python3 and a C++20 compiler
+# (g++ >= 10 or Apple clang >= 14).
 set -euo pipefail
 
 NS3_VERSION="${NS3_VERSION:-ns-3.49}"
 NS3_DIR="${NS3_DIR:-$HOME/ns-3-dev}"
 NS3_PREFIX="${NS3_PREFIX:-$NS3_DIR/install}"
-JOBS="${JOBS:-$(nproc)}"
+# nproc is Linux-only; macOS has sysctl.
+JOBS="${JOBS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)}"
 
 if [ ! -d "$NS3_DIR/.git" ]; then
     git clone --depth 1 --branch "$NS3_VERSION" https://gitlab.com/nsnam/ns-3-dev.git "$NS3_DIR"

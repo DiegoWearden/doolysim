@@ -822,7 +822,11 @@ PeakRssKb()
 {
     struct rusage ru;
     getrusage(RUSAGE_SELF, &ru);
+#ifdef __APPLE__
+    return ru.ru_maxrss / 1024; // macOS reports bytes, Linux kilobytes
+#else
     return ru.ru_maxrss;
+#endif
 }
 
 } // namespace
