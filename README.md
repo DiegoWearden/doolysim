@@ -62,10 +62,16 @@ instead of profiled measurements. It builds without GPUs:
 ns3_backend/setup_ns3.sh      # minimal ns-3.49 into ~/ns-3-dev
 ns3_backend/build.sh          # ns3_backend/build/dooly-collective
 python -m pytest tests/test_ns3_analytical.py tests/test_ns3_ring.py -q
+python -m doolysim.network.overhead --md docs/ns3-overhead.md   # runtime/memory cost of ns-3
 ```
 
 See [ns3_backend/README.md](./ns3_backend/README.md) for the topology and
 result schemas and what the model does and does not capture.
+[docs/ns3-overhead.md](./docs/ns3-overhead.md) reports what the simulation
+costs in wall time and memory per collective, and
+[docs/ns3-sync-design.md](./docs/ns3-sync-design.md) explains how DoolySim
+and ns-3 hand time to each other. To price a serving simulation's collectives
+with ns-3, see [doolysim/README.md](./doolysim/README.md#4-price-collectives-with-ns-3-instead-of-profiles-optional).
 
 ## Repository layout
 

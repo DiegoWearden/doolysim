@@ -13,7 +13,7 @@
  * scenario so that the network model can be validated on its own.
  *
  * Fabric abstraction
- * ------------------
+ * ------------------ 
  *  - Every accelerator rank and every switch is an ns-3 Node.
  *  - Every link is a full-duplex PointToPointChannel with a DataRate, a
  *    propagation Delay and a per-direction DropTailQueue of queue_bytes (the
@@ -594,6 +594,14 @@ class Fabric
             DownstreamHasRoom(*out, h.dst, wire))
         {
             Transmit(*out, copy, h.dst, wire);
+            // The packet never touched the buffer, so its credit is free again
+            // right now; an upstream sender may be blocked on it.  (When the
+            // packet is buffered instead, pending + reserved is unchanged and
+            // Drain wakes the senders once it leaves.)
+            for (const Upstream& u : m_upstream[node])
+            {
+                Simulator::ScheduleNow(&Fabric::Drain, this, u.node, u.port);
+            }
         }
         else
         {

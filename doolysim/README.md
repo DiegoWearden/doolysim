@@ -99,6 +99,48 @@ Useful flags:
   `doolysim.benchmark.measure_vllm_streaming`, which measures real vLLM on the same workload.
 - `--show-per-request`: show the per-request latency breakdown.
 
+### 4. Price collectives with ns-3 instead of profiles (optional)
+
+By default the tensor-parallel collectives of each step (AllReduce, AllGather,
+ReduceScatter) are priced from the profiled timings in the database. With
+`--network-backend ns3` they are priced by simulating each one packet by packet
+on a described network, so topologies and link speeds that were never measured
+can be studied, including contention between the flows of one collective.
+Everything else (the scheduler, the compute predictions) is unchanged.
+
+```bash
+ns3_backend/setup_ns3.sh && ns3_backend/build.sh     # once; see ns3_backend/README.md
+
+python -m doolysim.cli \
+    --model meta-llama/Llama-3.1-8B --backend FLASHINFER --tp 8 \
+    --load-dataset examples/workload/openchat-1rps.jsonl \
+    --network-backend ns3 \
+    --network-config examples/network/ring-8.json \
+    --export-breakdown breakdown.csv
+```
+
+- `--network-backend {profile,ns3}`: where collective latencies come from. `profile` (the
+  default) is the existing lookup and gives the same results as before.
+- `--network-config PATH`: the topology file (`examples/network/*.json`; schema in
+  [ns3_backend/README.md](../ns3_backend/README.md)). It must have at least `--tp` ranks.
+- `--network-algorithm NAME`: collective algorithm; only `ring` exists today.
+- `--ns3-bin PATH`: the `dooly-collective` executable, if it is not at
+  `ns3_backend/build/dooly-collective` or `$DOOLYSIM_NS3_BIN`.
+- `--export-breakdown PATH`: write one CSV row per engine step with `step_id, sim_time_ms,
+  tokens, total_ms, comm_ms, other_ms`, where `comm_ms` is the collective share of the step.
+  Works with either backend.
+
+How it fits together: for each collective of a step the database says whether its size follows
+the scheduled tokens or requests and which model dimension multiplies it
+(`doolysim/network/message_size.py` turns that into bytes); the ns-3 scenario simulates one
+invocation of that collective on an idle network and returns its completion time
+(`doolysim/network/ns3_backend.py`); the predictor multiplies by the number of invocations per
+forward pass and adds it to the step time, so TTFT, TPOT, end-to-end latency and throughput all
+move with the network. Each distinct (collective, ranks, bytes) is simulated once per run and
+cached; the run ends with `ns-3 runs: N`. One simulation costs milliseconds to seconds depending
+on message size ([docs/ns3-overhead.md](../docs/ns3-overhead.md)); the design of the
+DoolySim/ns-3 hand-off is in [docs/ns3-sync-design.md](../docs/ns3-sync-design.md).
+
 ## Layout
 
 ```

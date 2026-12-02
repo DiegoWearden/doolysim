@@ -153,3 +153,41 @@ def test_runs_are_deterministic():
 def test_missing_topology_reports_error():
     with pytest.raises(r.Ns3RunnerError, match="cannot open"):
         r.run_collective(NET / "does-not-exist.json", message_bytes=1024)
+
+
+# --------------------------------------------------------------------------
+# Credit-based flow control under a tiny forwarding buffer
+# --------------------------------------------------------------------------
+def _star_2(tmp_path: Path, buffer_bytes: int) -> Path:
+    """Two ranks on one switch; link queues and forwarding buffers hold
+    exactly two 4096-byte packets (4114 wire bytes each)."""
+    path = tmp_path / f"star-2-buf{buffer_bytes}.json"
+    path.write_text(
+        '{"schema_version": 1, "name": "star-2", "ranks": 2, "switches": 1,\n'
+        ' "packet_bytes": 4096, "generator": "star",\n'
+        ' "defaults": {"rate": "400Gbps", "delay": "500ns", "queue_bytes": 8228,\n'
+        f'              "buffer_bytes": {buffer_bytes}}}}}\n')
+    return path
+
+
+def test_small_forwarding_buffer_completes(tmp_path):
+    """Regression: with a buffer of two packets the switch forwards every
+    packet the moment it arrives, so the credit it releases must wake the
+    rank that is blocked on it; the first version never did and the run
+    deadlocked (completion_time_ns = -1)."""
+    size = 32768                                   # 4 packets per chunk, 2 steps
+    tight = r.run_collective(_star_2(tmp_path, 8228), collective="all_reduce",
+                             message_bytes=size)
+    roomy = r.run_collective(_star_2(tmp_path, 16456), collective="all_reduce",
+                             message_bytes=size)
+    assert tight["completion_time_ns"] > 0
+    assert tight["dropped_packets"] == 0
+    # a sender waits for credit instead of filling the buffer, so the switch
+    # forwards every packet on arrival and the buffer itself stays empty
+    assert tight["max_buffer_bytes"] == 0
+    # the roomy buffer never stalls a sender, so it matches the contention-free model
+    assert_close(roomy["completion_time_ns"],
+                 r.analytical_time_ns(_star_2(tmp_path, 16456), collective="all_reduce",
+                                      message_bytes=size))
+    # the tight one waits for credit on every other packet: slower, but finishes
+    assert tight["completion_time_ns"] > roomy["completion_time_ns"]

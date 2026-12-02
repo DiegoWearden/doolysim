@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "pcie-a100-2",
+  "ranks": 2,
+  "switches": 0,
+  "packet_bytes": 4096,
+  "generator": "ring",
+  "defaults": { "rate": "108Gbps", "delay": "23us", "queue_bytes": 1048576 },
+  "comment": "Two ranks on one link whose rate and delay are fitted to NCCL AllReduce measured by DoolyProf on two PCIe A100-40GB GPUs (Lonestar6, 2026-12-01): ~46 us floor at 2 KiB, ~0.67 ms at 8 MiB. The delay stands in for NCCL's per-collective launch and synchronisation cost, the rate for the effective PCIe throughput of a 2-GPU ring; it is an abstraction, not a model of PCIe."
+}
