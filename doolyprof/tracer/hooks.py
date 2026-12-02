@@ -124,13 +124,20 @@ def _strip_tainted_scalars(obj):
         return obj
     if isinstance(obj, TaintedShape):
         return obj
+    # A container without tainted scalars is returned as it is: rebuilding one
+    # would need its own constructor (a tuple subclass such as torch.Size takes
+    # one iterable, a named tuple takes its fields).
     if isinstance(obj, tuple):
         out = tuple(_strip_tainted_scalars(x) for x in obj)
+        if all(a is b for a, b in zip(out, obj)):
+            return obj
         return out if type(obj) is tuple else type(obj)(*out)
     if isinstance(obj, list):
-        return [_strip_tainted_scalars(x) for x in obj]
+        out = [_strip_tainted_scalars(x) for x in obj]
+        return obj if all(a is b for a, b in zip(out, obj)) else out
     if isinstance(obj, dict):
-        return {k: _strip_tainted_scalars(v) for k, v in obj.items()}
+        out = {k: _strip_tainted_scalars(v) for k, v in obj.items()}
+        return obj if all(out[k] is v for k, v in obj.items()) else out
     return obj
 
 
@@ -186,6 +193,128 @@ def _unpatch_triton_jit():
         del jit_cls._dooly_original_run
 
 
+# ---------------------------------------------------------------------------
+# CuTe DSL patch
+# ---------------------------------------------------------------------------
+# CuTe DSL kernels (vLLM's FlashAttention 4 in vllm_flash_attn/cute, quack, ...)
+# are compiled by cute.compile(kernel, *args) and launched by calling what it
+# returns. The DSL makes Int32/Float32 scalars only of exact Python ints and
+# floats: a TaintedInt (FlashAttention 4's window_size_left on a sliding-window
+# layer comes from the model config) fails the compile with "unable to convert
+# ... to Numeric". As for Triton, the tainted scalars are unwrapped at this
+# boundary, when compiling and when launching. cute.compile is an object (it
+# also takes options as cute.compile[...]), so its class's __call__ is patched;
+# that covers wrappers around it too (vLLM's JIT monitor).
+
+class _PlainScalarKernel:
+    """A compiled CuTe DSL kernel, called with TaintedInt/TaintedFloat unwrapped."""
+
+    def __init__(self, kernel):
+        self._dooly_kernel = kernel
+
+    def __call__(self, *args, **kwargs):
+        return self._dooly_kernel(*_strip_tainted_scalars(args), **_strip_tainted_scalars(kwargs))
+
+    def __getattr__(self, name):
+        if name == "_dooly_kernel":  # not set yet (copy, pickle)
+            raise AttributeError(name)
+        return getattr(self._dooly_kernel, name)
+
+
+def _plain_scalar_compile(compile_call):
+    @functools.wraps(compile_call)
+    def _call(*args, **kwargs):
+        kernel = compile_call(*_strip_tainted_scalars(args), **_strip_tainted_scalars(kwargs))
+        return _PlainScalarKernel(kernel) if callable(kernel) else kernel
+    _call._dooly_original_call = compile_call
+    return _call
+
+
+def _cute_module():
+    import importlib.util
+    if importlib.util.find_spec("cutlass") is None:
+        return None
+    try:
+        import cutlass.cute as cute
+    except Exception:  # installed but not importable here: nothing to patch
+        return None
+    return cute
+
+
+def _patch_cute_compile(cute=None):
+    cute = cute or _cute_module()
+    compile_ = getattr(cute, "compile", None) if cute is not None else None
+    if compile_ is None:
+        return
+    if isinstance(compile_, type(_patch_cute_compile)):  # a plain function
+        if not hasattr(compile_, "_dooly_original_call"):
+            cute.compile = _plain_scalar_compile(compile_)
+        return
+    cls = type(compile_)
+    if not hasattr(cls, "_dooly_original_call"):
+        cls._dooly_original_call = cls.__call__
+        cls.__call__ = _plain_scalar_compile(cls.__call__)
+
+
+def _unpatch_cute_compile(cute=None):
+    cute = cute or _cute_module()
+    compile_ = getattr(cute, "compile", None) if cute is not None else None
+    if compile_ is None:
+        return
+    orig = getattr(compile_, "_dooly_original_call", None)
+    if isinstance(compile_, type(_patch_cute_compile)):
+        if orig is not None:
+            cute.compile = orig
+        return
+    cls = type(compile_)
+    if "_dooly_original_call" in vars(cls):
+        cls.__call__ = cls._dooly_original_call
+        del cls._dooly_original_call
+
+
+# ---------------------------------------------------------------------------
+# Custom ops that return Tensor[]
+# ---------------------------------------------------------------------------
+# A call with TaintedTensor arguments goes from C++ to TaintedTensor's
+# __torch_dispatch__ and the list it returns is converted back to C++. That
+# conversion takes Tensors only, while such an op can leave entries undefined:
+# FlashAttention 3's _vllm_fa3_C::fwd returns [out, softmax_lse, None, None],
+# and the call failed ("Unable to cast Python instance of type <class 'list'>
+# to C++ type"). The op-call wrapper (_wrap_op_call) hands such calls to the
+# dispatch directly once torch functions are off (after __torch_function__,
+# or inside a custom op's body), so the list reaches the caller as the op
+# made it, None entries included.
+
+@functools.lru_cache(maxsize=None)
+def _tensor_list_overload(func):
+    """The OpOverload ``func`` resolves to when its schema returns ``Tensor[]``, else None."""
+    overload = func
+    if isinstance(func, torch._ops.OpOverloadPacket):
+        names = func.overloads()
+        if len(names) != 1:
+            return None
+        overload = getattr(func, names[0])
+    if not isinstance(overload, torch._ops.OpOverload):
+        return None
+    returns = overload._schema.returns
+    if len(returns) != 1:
+        return None
+    t = returns[0].type
+    if isinstance(t, torch.ListType) and isinstance(t.getElementType(), torch.TensorType):
+        return overload
+    return None
+
+
+def _has_tainted_tensor(obj):
+    if isinstance(obj, TaintedTensor):
+        return True
+    if isinstance(obj, (list, tuple)) and not isinstance(obj, TaintedShape):
+        return any(_has_tainted_tensor(x) for x in obj)
+    if isinstance(obj, dict):
+        return any(_has_tainted_tensor(x) for x in obj.values())
+    return False
+
+
 def parameter_size(self, dim=None):
     """``Parameter.size`` / ``.shape`` for the tracer: a labelled weight's sizes
     (the ``_dim_taints`` the Parameter patch and label_module_tensors attach) as
@@ -235,6 +364,12 @@ _FIXED_INT_LOGGED = set()
 def _wrap_op_call(call):
     @functools.wraps(call)
     def wrapper(self, *args, **kwargs):
+        if not torch._C._is_torch_function_enabled():
+            # an op returning Tensor[] goes to TaintedTensor's dispatch directly
+            # (see "Custom ops that return Tensor[]")
+            overload = _tensor_list_overload(self)
+            if overload is not None and _has_tainted_tensor((args, kwargs)):
+                return TaintedTensor.__torch_dispatch__(overload, (TaintedTensor,), args, kwargs)
         out = call(self, *args, **kwargs)
         fixed = fixed_int_result(out, args, kwargs)
         if fixed is not out:
@@ -3881,6 +4016,8 @@ def install_hooks(int_patch_modules=()):
     # Strip TaintedInt/TaintedFloat at Triton kernel launches (needed for
     # gpt-oss and other models that stash tainted scalars on backend impls).
     _patch_triton_jit()
+    # The same at CuTe DSL compiles and launches (FlashAttention 4).
+    _patch_cute_compile()
 
     # Int results of custom ops computed from fixed sizes keep a fixed label.
     _patch_custom_op_calls()
@@ -3955,6 +4092,7 @@ def uninstall_hooks():
         del TaintedTensor.__torch_function__
 
     _unpatch_triton_jit()
+    _unpatch_cute_compile()
     _unpatch_custom_op_calls()
 
     unpatch_int_in_modules()
