@@ -161,6 +161,23 @@ full-attention layers. gpt-oss's attention comes in two kinds, sliding-window an
 each. Each model's results are in `dooly-out/example/<name>/`, laid out as described next;
 running an example again replaces them.
 
+### FlashAttention versions
+
+The `FLASH_ATTN` backend comes in FlashAttention 2, 3 and 4, and which ones run depends on the GPU
+(FlashAttention 3 on Hopper such as H100 and H200, 4 on Hopper and on B200-class Blackwell GPUs,
+2 everywhere). DoolyProf uses FlashAttention 2 unless you pick another with `--flash-attn-version`;
+`flash-attn-versions` asks vLLM which ones your GPU runs:
+
+```bash
+docker/dooly-docker.sh flash-attn-versions                         # e.g. ... --flash-attn-version 2 3 4
+docker/dooly-docker.sh run --model MODEL --out /out/NAME-fa3 --flash-attn-version 3
+docker/example.sh dense -- --flash-attn-version 3                  # the example that uses FLASH_ATTN
+```
+
+Each version is a backend of its own in the results (`FLASH_ATTN-fa2`, `FLASH_ATTN-fa3`, ...), so
+runs with different versions never mix, and in an exported tree each has its own folder. To run the
+other examples on FlashAttention too, add `--attention-backend FLASH_ATTN` after the `--`.
+
 ### On a Google Cloud GPU
 
 Without a GPU machine of your own, `docker/gcp.sh` runs the examples on a Google Cloud VM from
@@ -174,6 +191,7 @@ Container Toolkit, runs `dooly-docker.sh test` and `example.sh`, copies the resu
 HF_TOKEN_FILE=~/.hf-token.txt docker/gcp.sh                                 # 2x H100
 MACHINE=a2-ultragpu-2g HF_TOKEN_FILE=~/.hf-token.txt docker/gcp.sh          # 2x A100 80GB
 MACHINE=g4-standard-96 HF_TOKEN_FILE=~/.hf-token.txt docker/gcp.sh all -- moe hetero   # 2x RTX PRO 6000
+HF_TOKEN_FILE=~/.hf-token.txt docker/gcp.sh all -- dense -- --flash-attn-version 4      # H100, FlashAttention 4
 ```
 
 VMs are Spot by default (A3 High with fewer than 8 GPUs is Spot or Flex-start only), so the
@@ -265,6 +283,7 @@ docker/dooly-docker.sh [--gpus N | --devices LIST] COMMAND [options]
 | `download-db /out/DoolyDB [--revision REV]` | Downloads [DoolyDB](https://huggingface.co/datasets/dooly-project/DoolyDB), or one of its revisions (a pull request's is `refs/pr/N`), into a folder. Uses no GPU. |
 | `upload /out/DoolyDB "MESSAGE"` | Checks the folder with `verify`, then uploads it to DoolyDB as a pull request (never to main) and prints its URL and what it adds, changes and removes. Uses no GPU. |
 | `trace ...` / `profile ...` | Runs only one stage, with the arguments of `doolyprof/run/run-tracer.py` / `run-profiler.py`. |
+| `flash-attn-versions` | Lists the FlashAttention versions vLLM can run on your GPU, i.e. what `run --flash-attn-version` takes (one GPU). |
 
 Options of `run`:
 
@@ -277,6 +296,7 @@ Options of `run`:
 | `--dp N` | 1 | Data parallelism (with `--enable-expert-parallel` for MoE expert parallelism). |
 | `--enable-expert-parallel` | off | Split MoE experts across the `tp x dp` ranks. |
 | `--attention-backend` | `FLASH_ATTN` | vLLM attention backend: `FLASH_ATTN`, `FLASHINFER`, `TRITON_ATTN`, or an MLA backend for MLA models. |
+| `--flash-attn-version N` | 2 | FlashAttention version of `FLASH_ATTN`, for the trace and the profile alike ([FlashAttention versions](#flashattention-versions)). |
 | `--max-batch-size` | 2 | Largest number of requests to profile. |
 | `--max-seq-len` | 128 | Longest sequence to profile. |
 | `--dtype` | `bfloat16` | Model data type. |

@@ -1,8 +1,8 @@
 """DoolyProf command line, the container's entry point.
 
     python -m doolyprof.cli run --model M --out DIR [--db DB] [--tp N] [--dp N] [--enable-expert-parallel]
-                                [--attention-backend B] [--gpu-memory-cap F] [--max-batch-size N]
-                                [--max-seq-len N] [--profile-comm] [--gpus N]
+                                [--attention-backend B] [--flash-attn-version N] [--gpu-memory-cap F]
+                                [--max-batch-size N] [--max-seq-len N] [--profile-comm] [--gpus N]
                                 [--tracer-args=...] [--profiler-args=...]
     python -m doolyprof.cli trace   <run-tracer.py arguments>
     python -m doolyprof.cli profile <run-profiler.py arguments>
@@ -10,6 +10,10 @@
     python -m doolyprof.cli export  --db DB --out DIR
     python -m doolyprof.cli import  DIR --db DB
     python -m doolyprof.cli verify  DIR
+    python -m doolyprof.cli flash-attn-versions
+
+``flash-attn-versions`` lists the FlashAttention versions vLLM can run on this GPU
+(asked of vLLM itself), i.e. the values ``run --flash-attn-version`` can take here.
 
 ``run`` traces the model (DIR/trace/, log DIR/trace.log), then profiles that
 trace into DIR/profile.db, or DB (log DIR/profile.log), and exits non-zero if
@@ -213,6 +217,10 @@ def cmd_run(argv):
     p.add_argument("--dp", type=int, default=1)
     p.add_argument("--enable-expert-parallel", action="store_true")
     p.add_argument("--attention-backend", default="FLASH_ATTN")
+    p.add_argument("--flash-attn-version", type=int, default=None,
+                   help="FlashAttention version for the FLASH_ATTN backend, for the trace and the profile alike "
+                        "(default: the stage scripts' own, FlashAttention 2); `dooly flash-attn-versions` lists "
+                        "the ones this GPU runs")
     p.add_argument("--gpu-memory-cap", type=float, default=None,
                    help="for both stages; raise it when the KV cache cannot hold the trace batch "
                         "(Kimi-K3 on one A100: 0.975)")
@@ -242,6 +250,78 @@ def cmd_run(argv):
         _release(locks)
 
 
+def _stage_args(a):
+    """(tracer arguments, profiler arguments) beyond the ones every run passes: --flash-attn-version for
+    both stages, so the trace and the measurements use one FlashAttention version, then --tracer-args
+    and --profiler-args (last, so what they set wins)."""
+    common = []
+    if a.flash_attn_version is not None:
+        if "FLASH_ATTN" not in a.attention_backend:
+            print(f"[dooly] --flash-attn-version {a.flash_attn_version} applies to FLASH_ATTN backends only; "
+                  f"{a.attention_backend} ignores it", flush=True)
+        common = ["--flash-attn-version", str(a.flash_attn_version)]
+    return common + shlex.split(a.tracer_args), common + shlex.split(a.profiler_args)
+
+
+def _flash_attn_versions_used(log_path):
+    """The FlashAttention versions vLLM says it used (its "Using FlashAttention version N" line) in a
+    stage's log; empty when the log has no such line (another backend, or vLLM words it differently)."""
+    try:
+        text = open(log_path, errors="replace").read()
+    except OSError:
+        return set()
+    return set(re.findall(r"Using FlashAttention version (\w+)", text))
+
+
+def _flash_attn_candidates():
+    """The FlashAttention versions vLLM's attention config accepts (its flash_attn_version field), so
+    this follows the installed vLLM; the stage scripts' choices when that cannot be read."""
+    import dataclasses
+    import typing
+    try:
+        from vllm.config.attention import AttentionConfig
+        hints = typing.get_type_hints(AttentionConfig)
+        field = hints.get("flash_attn_version") or next(
+            f.type for f in dataclasses.fields(AttentionConfig) if f.name == "flash_attn_version")
+        found, todo = set(), [field]
+        while todo:
+            t = todo.pop()
+            if typing.get_origin(t) is typing.Literal:
+                found.update(v for v in typing.get_args(t) if isinstance(v, int))
+            else:
+                todo.extend(typing.get_args(t))
+        if found:
+            return sorted(found)
+    except Exception:
+        pass
+    return [2, 3, 4]
+
+
+def cmd_flash_attn_versions(argv):
+    """Print which FlashAttention versions vLLM can run on this GPU, and why not the others."""
+    try:
+        from vllm.vllm_flash_attn.flash_attn_interface import fa_version_unsupported_reason, is_fa_version_supported
+        import torch
+    except Exception as e:
+        print(f"[dooly] cannot ask vLLM which FlashAttention versions it runs: {e}", flush=True)
+        return 1
+    if not torch.cuda.is_available():
+        print("[dooly] no GPU visible", flush=True)
+        return 1
+    gpu = torch.cuda.get_device_name(0)
+    cap = ".".join(str(x) for x in torch.cuda.get_device_capability(0))
+    ok = []
+    for v in _flash_attn_candidates():
+        if is_fa_version_supported(v):
+            ok.append(v)
+            print(f"FlashAttention {v}: supported", flush=True)
+        else:
+            print(f"FlashAttention {v}: not supported ({fa_version_unsupported_reason(v)})", flush=True)
+    print(f"[dooly] {gpu} (compute capability {cap}): --flash-attn-version "
+          + (" ".join(str(v) for v in ok) if ok else "(none)"), flush=True)
+    return 0 if ok else 1
+
+
 def _run(a, gpu):
     out = os.path.abspath(a.out)
     os.makedirs(os.path.join(out, "trace"), exist_ok=True)
@@ -253,10 +333,12 @@ def _run(a, gpu):
     par = ["--tp", str(a.tp), "--dp", str(a.dp)] + (["--enable-expert-parallel"] if a.enable_expert_parallel else [])
     cap = ["--gpu-memory-cap", str(a.gpu_memory_cap)] if a.gpu_memory_cap is not None else []
 
+    tracer_extra, profiler_extra = _stage_args(a)
+
     t0 = time.time()
     rc = _script(TRACER, ["--model", a.model] + par + ["--attention-backend", a.attention_backend,
                  "--trace_dir", os.path.join(out, "trace"), "--gpu", gpu.split(",")[0]] + cap
-                 + shlex.split(a.tracer_args),
+                 + tracer_extra,
                  log=os.path.join(out, "trace.log"))
     # the trace this run just wrote: an --out folder used before also holds earlier models' traces
     traces = sorted((t for t in glob.glob(os.path.join(out, "trace", "*.json")) if os.path.getmtime(t) >= t0 - 1),
@@ -266,6 +348,15 @@ def _run(a, gpu):
         return rc or 1
     trace = traces[-1]
     print(f"[dooly] traced in {time.time() - t0:.0f}s: {trace}", flush=True)
+    if a.flash_attn_version is not None:
+        # vLLM may switch versions for a model by itself (ALiBi, some head sizes); the results would
+        # then carry the label of a version that did not run
+        used = _flash_attn_versions_used(os.path.join(out, "trace.log"))
+        if used and used != {str(a.flash_attn_version)}:
+            print(f"[dooly] not profiled: vLLM used FlashAttention {', '.join(sorted(used))}, not the "
+                  f"{a.flash_attn_version} asked for (see {out}/trace.log); its results would be labelled "
+                  f"FlashAttention {a.flash_attn_version}", flush=True)
+            return 1
     db = os.path.abspath(a.db) if a.db else os.path.join(out, "profile.db")
 
     t0 = time.time()
@@ -276,7 +367,7 @@ def _run(a, gpu):
                  "--attention-backend", a.attention_backend, "--max-batch-size", str(a.max_batch_size),
                  "--max-seq-len", str(a.max_seq_len), "--gpu", gpu,
                  "--db-path", db] + cap + (["--profile-comm"] if a.profile_comm else [])
-                 + shlex.split(a.profiler_args), log=log)
+                 + profiler_extra, log=log)
     text = open(log, errors="replace").read()
     # the rows this run added to the database (a batch shape measured twice in one run is one row)
     rows, coll = _run_rows(db, before)
@@ -391,6 +482,8 @@ def main(argv=None):
         return cmd_import(rest)
     if command == "verify":
         return cmd_verify(rest)
+    if command == "flash-attn-versions":
+        return cmd_flash_attn_versions(rest)
     print(f"unknown command {command!r}\n{__doc__}", file=sys.stderr)
     return 2
 

@@ -10,6 +10,9 @@
 - the summary counts the rows this run wrote, not the database's
 - the run's logs and trace are kept with it in the database, gzipped, without this machine's
   home directory, user or host names
+- --flash-attn-version reaches the trace and the profile alike (--tracer-args/--profiler-args
+  still win), the versions offered are the ones vLLM's attention config accepts, and the version
+  vLLM says it used is read from the trace log (a run vLLM switched is not profiled)
 
 Runs directly: ``python doolyprof/tests/cli_run_test.py``. CPU only, standard library only.
 """
@@ -271,6 +274,70 @@ def test_summary_counts_the_rows_of_this_run():
         profiles_test._fill(db, "gpu-y")          # this run
         assert cli._run_rows(db, before) == (6, [("gpu-y-pcie", 2, 4)])
         assert cli._run_rows(db, 0)[0] == 12
+
+
+def _run_args(**kw):
+    a = dict(flash_attn_version=None, attention_backend="FLASH_ATTN", tracer_args="", profiler_args="")
+    a.update(kw)
+    return types.SimpleNamespace(**a)
+
+
+def test_flash_attn_version_goes_to_both_stages():
+    assert cli._stage_args(_run_args()) == ([], [])
+    t, p = cli._stage_args(_run_args(flash_attn_version=4, profiler_args="--overwrite"))
+    assert t == ["--flash-attn-version", "4"] and p == ["--flash-attn-version", "4", "--overwrite"], (t, p)
+    t, _ = cli._stage_args(_run_args(flash_attn_version=4, tracer_args="--flash-attn-version 3"))
+    assert t[-2:] == ["--flash-attn-version", "3"], t  # given explicitly for one stage: that wins (argparse: last)
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        t, p = cli._stage_args(_run_args(flash_attn_version=3, attention_backend="FLASHINFER"))
+    assert "applies to FLASH_ATTN backends only" in out.getvalue(), out.getvalue()
+    assert t == p == ["--flash-attn-version", "3"]
+
+
+def test_flash_attn_version_vllm_used_is_read_from_the_log():
+    with tempfile.TemporaryDirectory() as tmp:
+        log = os.path.join(tmp, "trace.log")
+        with open(log, "w") as f:
+            f.write("INFO 12-02 21:36:17 [flash_attn.py:1122] Using FlashAttention version 4\n"
+                    "INFO ... Using FlashAttention version 4\n")
+        assert cli._flash_attn_versions_used(log) == {"4"}
+        with open(log, "a") as f:
+            f.write("WARNING ... defaulting to FA version 2.\nINFO ... Using FlashAttention version 2\n")
+        assert cli._flash_attn_versions_used(log) == {"2", "4"}  # a switch: the run must not be profiled
+        with open(log, "w") as f:
+            f.write("INFO ... Using FlashInfer backend\n")
+        assert cli._flash_attn_versions_used(log) == set()       # no such line: nothing to compare
+        assert cli._flash_attn_versions_used(os.path.join(tmp, "missing.log")) == set()
+
+
+def test_flash_attn_versions_follow_vllm():
+    import dataclasses
+    from typing import Literal, Optional
+    saved = {k: sys.modules.get(k) for k in ("vllm", "vllm.config", "vllm.config.attention")}
+
+    def fake(literal):
+        @dataclasses.dataclass
+        class AttentionConfig:
+            backend: Optional[str] = None
+            flash_attn_version: Optional[literal] = None
+        mod = types.ModuleType("vllm.config.attention")
+        mod.AttentionConfig = AttentionConfig
+        sys.modules.update({"vllm": types.ModuleType("vllm"), "vllm.config": types.ModuleType("vllm.config"),
+                            "vllm.config.attention": mod})
+    try:
+        fake(Literal[2, 3, 4])
+        assert cli._flash_attn_candidates() == [2, 3, 4]
+        fake(Literal[2, 3, 4, 5])  # a newer vLLM with another version: offered without a code change
+        assert cli._flash_attn_candidates() == [2, 3, 4, 5]
+        sys.modules["vllm.config.attention"] = types.ModuleType("vllm.config.attention")  # no such config
+        assert cli._flash_attn_candidates() == [2, 3, 4]
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
 
 
 if __name__ == "__main__":

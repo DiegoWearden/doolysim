@@ -26,11 +26,12 @@ This file is for coding agents that run DoolyProf for a user. People should read
 ## Tested GPUs, and what to do on others
 
 DoolyProf has been tested only on NVIDIA **RTX PRO 6000 Blackwell Server Edition** (96 GB, compute
-capability 12.0) and **A100 80GB PCIe** (8.0) GPUs, with the image's vLLM, PyTorch and CUDA. On any
-other GPU expect bugs nobody has hit yet, typically where vLLM picks a different implementation for
-that GPU: FlashAttention 4 or a newer FlashInfer path on other Blackwell GPUs, other Triton or
-CUTLASS kernels, or kernels compiled on first use that fail for that compute capability. These bugs
-are yours to deal with; do not hand them back to the user as they are:
+capability 12.0), **A100 80GB PCIe** (8.0) and **H100 80GB HBM3** (9.0; with FlashAttention 2, 3
+and 4) GPUs, with the image's vLLM, PyTorch and CUDA. On any other GPU expect bugs nobody has hit
+yet, typically where vLLM picks a different implementation for that GPU: FlashAttention 4 or a
+newer FlashInfer path (TRT-LLM kernels) on B200-class Blackwell GPUs, other Triton or CUTLASS
+kernels, or kernels compiled on first use that fail for that compute capability. These bugs are
+yours to deal with; do not hand them back to the user as they are:
 
 1. Find the cause in `trace.log`, `profile.log` and the traceback: which operation, which library,
    which call.
@@ -59,6 +60,7 @@ are yours to deal with; do not hand them back to the user as they are:
 | Image | `${DOCKER:-docker} pull jhkjames1110/doolyprof` | `Status: ...` with digest; 8 GB the first time. Skip it if the user says the image here is the one to use; `docker/dooly-docker.sh check-update` then says whether it or Docker Hub's was built later. |
 | GPUs in containers | `${DOCKER:-docker} run --rm --gpus all --entrypoint nvidia-smi jhkjames1110/doolyprof -L` | One `GPU i: ...` line per GPU. `could not select device driver` = NVIDIA Container Toolkit missing: report to the user, do not install system packages yourself. |
 | Self-test | `docker/dooly-docker.sh test` | Last line `[dooly] N/N suites passed` (every suite passed), exit 0, ~1 min |
+| FlashAttention versions | `docker/dooly-docker.sh flash-attn-versions` | Last line `[dooly] <GPU> (compute capability X.Y): --flash-attn-version ...`: the versions to run, see [FlashAttention versions](#flashattention-versions) |
 
 ## Commands
 
@@ -68,6 +70,8 @@ docker/dooly-docker.sh run --model MODEL --out /out/NAME          # 1 GPU
 docker/dooly-docker.sh --gpus N run --model MODEL --tp N --out /out/NAME --profile-comm
 docker/dooly-docker.sh --devices 2,3 run ...                      # exact host GPUs, in this order
 docker/dooly-docker.sh test
+docker/dooly-docker.sh flash-attn-versions                        # which --flash-attn-version this GPU runs
+docker/dooly-docker.sh run --model MODEL --out /out/NAME-fa3 --flash-attn-version 3
 docker/dooly-docker.sh check-update                               # is Docker Hub's image built later?
 docker/dooly-docker.sh export --db /out/NAME/profile.db --out /out/profiles   # no GPU; CSV tree
 docker/dooly-docker.sh import /out/profiles --db /out/NAME/profile.db         # no GPU; merge a tree
@@ -92,8 +96,37 @@ each run's output in `$DOOLY_OUT/example/NAME.log`.
   (`--profiler-args "--overwrite"`) is rejected by argparse.
 - Other `run` options: `--dp N`, `--enable-expert-parallel`, `--attention-backend`
   (`FLASH_ATTN` default, `FLASHINFER`, `TRITON_ATTN`, MLA backends for MLA models),
-  `--max-batch-size` (2), `--max-seq-len` (128), `--dtype` (`bfloat16`), `--gpu-memory-cap F`.
+  `--flash-attn-version N` (2 by default; see below), `--max-batch-size` (2), `--max-seq-len` (128),
+  `--dtype` (`bfloat16`), `--gpu-memory-cap F`. `example.sh ... -- OPTIONS` passes options to every
+  run, e.g. `docker/example.sh dense -- --flash-attn-version 3`.
 - Gated models: the token's account must have accepted the model's license on its page.
+
+## FlashAttention versions
+
+The `FLASH_ATTN` backend has several FlashAttention versions, and vLLM runs a different one on
+different GPUs (on an H100 it would pick 3, on a B200 4); DoolyProf measures FlashAttention 2 unless
+told otherwise. So on every GPU, test every version it runs:
+
+1. `docker/dooly-docker.sh flash-attn-versions` asks vLLM which versions this GPU runs (its last
+   line lists them; the other lines say why the rest are not supported). Do not guess from the GPU's
+   name.
+2. Run each model you test or contribute with `--attention-backend FLASH_ATTN` once per listed
+   version: `--flash-attn-version N`, a new `--out` per version (e.g. `/out/NAME-fa3`); one shared
+   `--db` is fine. Never set the version in only one of `--tracer-args`/`--profiler-args`: the trace
+   and the measurements must use the same one.
+3. Each run must meet the [success criteria](#success-criteria). vLLM refuses a version the GPU cannot
+   run (the trace fails), and switches versions by itself for some models (ALiBi needs 2; on Hopper,
+   head sizes above 256 move 3 to 4); `run` then stops before profiling with `not profiled: vLLM used
+   FlashAttention X, not the N asked for`. Check it anyway:
+   `grep "Using FlashAttention version" dooly-out/NAME-faN/trace.log dooly-out/NAME-faN/profile.log`
+   must show N in both. A run that shows another number is not to be used or contributed; report it.
+4. Each version is its own backend in the results (`FLASH_ATTN-fa2`, `FLASH_ATTN-fa3`, ...): they never
+   mix, reuse works within one version, and `export` writes one folder per version. Report the
+   versions you ran, and the ones that failed with the error from `trace.log`.
+
+A version that fails where the others work is a bug to handle as in
+[Tested GPUs](#tested-gpus-and-what-to-do-on-others) (FlashAttention 3 and 4 failed in the tracer until
+it handed plain numbers to CuTe kernels and took FlashAttention 3's undefined outputs as they are).
 
 ## Contributing to DoolyDB
 
@@ -128,16 +161,18 @@ runs reuse what is there (a model's variants share most operations).
 
 Check before uploading (stop and report on any failure; do not upload a folder you could not check):
 
-1. **Only your folder is new.** `diff -rq --exclude=.cache dooly-out/DoolyDB-base dooly-out/DoolyDB`
-   prints only `Only in dooly-out/DoolyDB/...: X` lines, where X is your deployment's folder or the
-   highest folder above it that DoolyDB did not have yet (in an empty DoolyDB, `Only in
-   dooly-out/DoolyDB: compute`); with `--profile-comm` also the collective files of your topology
-   under `communication/`. When X is above your deployment, `find dooly-out/DoolyDB/compute -name
-   deployment.json` must list only yours besides those of the base. A `Files ... differ` line for
-   an existing deployment means stop.
+1. **Only your folders are new.** `diff -rq --exclude=.cache dooly-out/DoolyDB-base dooly-out/DoolyDB`
+   prints only `Only in dooly-out/DoolyDB/...: X` lines, where X is your deployment's folder (one per
+   backend you ran, e.g. per FlashAttention version) or the highest folder above it that DoolyDB did
+   not have yet (in an empty DoolyDB, `Only in dooly-out/DoolyDB: compute`); with `--profile-comm`
+   also the collective files of your topology under `communication/`. When X is above your
+   deployment, `find dooly-out/DoolyDB/compute -name deployment.json` must list only yours besides
+   those of the base. A `Files ... differ` line for an existing deployment means stop.
 2. **The folder names what you ran**: `compute/<gpu>/<engine>/<backend>/<org>/<model>/<deployment>/`,
    with `<gpu>` this GPU (`nvidia-smi` name), `<engine>` the image's vLLM version, `<backend>` your
-   `--attention-backend`, and `<deployment>` your `tp<N>-<dtype>-kv<cache dtype>`.
+   `--attention-backend` with the version of what implements it (`FLASH_ATTN-fa<N>` for the
+   FlashAttention version you ran, `FLASHINFER-<version>`, ...), and `<deployment>` your
+   `tp<N>-<dtype>-kv<cache dtype>`.
 3. **deployment.json** has the right `model`, `device`, `engine`, `backend` and `dtype`, and the
    command line in `runs[].stack.argv` holds no path you would not share (paths under `/out/` are
    fine). The same goes for your run's logs and trace in the folder's `runs/<run_uid>/` (`run_uid`
@@ -160,7 +195,7 @@ Check before uploading (stop and report on any failure; do not upload a folder y
 Check after uploading:
 
 6. `upload` printed `pull request #N`, the account you expected, `changes 0, removes 0` (unless
-   step 1 showed collective files) and only your folder after `+`.
+   step 1 showed collective files) and only your folders after `+`.
 7. **The pull request holds exactly your folder**:
    `docker/dooly-docker.sh download-db /out/pr-N --revision refs/pr/N`, then
    `diff -rq --exclude=.cache dooly-out/DoolyDB dooly-out/pr-N` prints nothing, and
@@ -188,6 +223,7 @@ Measured on one RTX PRO 6000 Blackwell; an A100 is similar.
 | `download` | 1-10 s |
 | `download-db`, `upload` | seconds to a minute (grows with DoolyDB) |
 | `test` | ~1 min |
+| `flash-attn-versions` | ~30 s |
 | `run`, small model (Qwen3-0.6B) | ~3 min first time, ~1.5 min after |
 | `run`, 8B model | 3-5 min |
 | `--profile-comm`, 2-4 GPUs | adds 2-8 min |
@@ -267,6 +303,7 @@ the profiler records it keeps its logs only in `dooly-out/NAME/`.
 | `waiting for N free GPU(s)` / `waiting for GPU(s) ...` (script, repeats every 60 s) | GPUs in use (4 GB or more used, kernels running, or another user's process) or locked by another run (`/tmp/dooly_gpu<i>.lock`) | Wait, or tell the user. **Never** kill other processes or remove lock dirs you did not create. |
 | `waiting for N free GPUs linked by ...` | Only worse-connected GPUs are free | Wait, or `DOOLY_ANY_LINK=1` if the user accepts measurements on those links |
 | `trace failed (exit N)` (script) + vLLM error about the attention backend or head size (`trace.log`) | vLLM does not support that backend on this GPU/model | Retry with another `--attention-backend`; report which ones vLLM rejected |
+| `trace failed` + `Cannot use FA version N is not supported due to ...` (`trace.log`), or `not profiled: vLLM used FlashAttention X, not the N asked for` (script) | vLLM does not run that FlashAttention version on this GPU, or switched it for this model | Do not use that run; run the versions `flash-attn-versions` lists, and report the ones vLLM refused or switched |
 | KV cache cannot hold the trace batch (`trace.log`/`profile.log`) | Not enough memory for the batch | `--gpu-memory-cap 0.95` |
 | CUDA out of memory | Model rank too big for the GPU | Larger `--tp` (still one GPU), or a larger GPU |
 | `ops without a working parent` > 0 or `profile exit 1` | Profiler could not run some operation | Keep the run folder; report `profile.log` to the user (lines with `no working parent`) |
