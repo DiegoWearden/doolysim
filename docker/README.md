@@ -199,7 +199,10 @@ project needs Spot quota for the GPU, and a preempted VM loses its run. Every VM
 after `MAX_RUN` (3h) whatever happens. Steps also run one at a time (`up`, `setup`, `run`,
 `exec -- COMMAND`, `fetch`, `ssh`, `down`), e.g. with `KEEP=1` to keep the VM, and
 `LOCAL_IMAGE=1` runs a thin image of your checkout's HEAD instead of the published one (to try a
-fix, as in [AGENTS.md](AGENTS.md#tested-gpus-and-what-to-do-on-others)). `docker/gcp.sh --help`
+fix, as in [AGENTS.md](AGENTS.md#tested-gpus-and-what-to-do-on-others)). If gcloud stops
+answering while a run is in progress (network down, or the login expired: `gcloud auth login`),
+gcp.sh keeps waiting and the run goes on on the VM; if it cannot reach gcloud at the end, it says
+so and leaves deleting the VM to `docker/gcp.sh down` (or `MAX_RUN`). `docker/gcp.sh --help`
 lists the settings.
 
 ---

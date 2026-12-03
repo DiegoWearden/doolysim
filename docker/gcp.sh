@@ -18,7 +18,9 @@
 #   all     up, setup, run, fetch, down (down also on failure, unless KEEP=1)
 #
 # run and exec copy the Hugging Face token file to the VM first (stdin, mode 600, never printed)
-# and set HF_TOKEN_FILE there, and DOOLY_IMAGE=doolyprof:local with LOCAL_IMAGE=1.
+# and set HF_TOKEN_FILE there, and DOOLY_IMAGE=doolyprof:local with LOCAL_IMAGE=1. While they wait,
+# a failing gcloud (network down, login expired: gcloud auth login) only pauses the waiting; the run
+# goes on on the VM. Run options of example.sh go after a second --, e.g. `all -- -- --flash-attn-version 3`.
 #
 # Settings (environment):
 #   HF_TOKEN_FILE  file that holds your Hugging Face token (required for run and exec)
@@ -69,17 +71,28 @@ command -v gcloud >/dev/null || die "gcloud not found: install the Google Cloud 
 PROJECT=${GCP_PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}
 [ -n "$PROJECT" ] || die "no project: set GCP_PROJECT or run gcloud config set project PROJECT"
 
-zone_of() {  # the zone the VM is in, or nothing
-  gcloud compute instances list --project "$PROJECT" --filter="name=$VM" \
-    --format='value(zone.basename())' 2>/dev/null | head -1
+GCLOUD_FAILED="gcloud failed (network down, or the login expired: run gcloud auth login)"
+zone_of() {  # the zone the VM is in, or nothing; fails when gcloud itself keeps failing (not "no VM")
+  local out i
+  for i in 1 2 3; do   # rides out a short hiccup
+    if out=$(gcloud compute instances list --project "$PROJECT" --filter="name=$VM" \
+        --format='value(zone.basename())' 2>/dev/null); then
+      printf '%s\n' "$out" | head -1
+      return 0
+    fi
+    [ $i = 3 ] || sleep 20
+  done
+  return 1
 }
 gssh() {  # gssh COMMAND: run COMMAND on the VM (stdin passes through)
-  local zone; zone=$(zone_of); [ -n "$zone" ] || die "no VM $VM in project $PROJECT (preempted, or not up yet?)"
+  local zone; zone=$(zone_of) || die "$GCLOUD_FAILED"
+  [ -n "$zone" ] || die "no VM $VM in project $PROJECT (preempted, or not up yet?)"
   gcloud compute ssh "$VM" --project "$PROJECT" --zone "$zone" --quiet --command "$1"
 }
 
 step_up() {
-  if [ -n "$(zone_of)" ]; then log "already exists in $(zone_of)"; return; fi
+  local existing; existing=$(zone_of) || die "$GCLOUD_FAILED"
+  if [ -n "$existing" ]; then log "already exists in $existing"; return; fi
   local zones=${GCP_ZONES:-}
   if [ -z "$zones" ]; then
     zones=$(gcloud compute machine-types list --project "$PROJECT" --filter="name=$MACHINE" \
@@ -107,7 +120,7 @@ step_up() {
         --metadata install-nvidia-driver=True; then
       log "up in $zone; it deletes itself after $MAX_RUN"
       log "waiting for SSH"
-      for _ in $(seq 30); do gssh true 2>/dev/null && return; sleep 10; done
+      for _ in $(seq 30); do (gssh true) 2>/dev/null && return; sleep 10; done   # ( ): a die only fails this try
       die "VM is up but SSH does not answer; try: $0 ssh"
     fi
     log "no luck in $zone (capacity, quota or disk type; gcloud says why above)"
@@ -176,11 +189,18 @@ start_detached() {  # start_detached NAME COMMAND: run COMMAND in ~/REMOTE on th
     { nohup bash -c 'bash ~/$name.cmd; echo \$? > ~/$name.rc' > ~/$name.log 2>&1 < /dev/null & }"
   # only nohup goes to the background: a background job's stdin is /dev/null, so cat must not be in it
   log "running; progress below, log on the VM: ~/$name.log"
-  local last="" line
+  local last="" line zone fails=0
   while :; do
     sleep 60
-    [ -n "$(zone_of)" ] || die "the VM is gone (Spot preemption or MAX_RUN reached); results are lost"
-    line=$(gssh "tail -n 1 ~/$name.log; cat ~/$name.rc 2>/dev/null | sed 's/^/RC=/'" 2>/dev/null || true)
+    if ! zone=$(zone_of); then   # the run goes on on the VM: keep waiting, and say so every 10 minutes
+      fails=$((fails + 1))
+      [ $((fails % 10)) = 1 ] && log "$GCLOUD_FAILED; still waiting ($fails min), the run goes on on the VM"
+      continue
+    fi
+    fails=0
+    [ -n "$zone" ] || die "the VM is gone (Spot preemption or MAX_RUN reached); results are lost"
+    # an ssh hiccup skips this look; `|| true` inside $( ) would not catch gssh's die (it exits the subshell)
+    line=$(gssh "tail -n 1 ~/$name.log; cat ~/$name.rc 2>/dev/null | sed 's/^/RC=/'" 2>/dev/null) || continue
     case $line in *RC=*) RC=${line##*RC=}; break ;; esac
     [ "$line" != "$last" ] && { echo "  $line" | cut -c1-160; last=$line; }
   done
@@ -190,7 +210,7 @@ start_detached() {  # start_detached NAME COMMAND: run COMMAND in ~/REMOTE on th
 quoted() { local out="" a; for a in "$@"; do out+=" $(printf %q "$a")"; done; echo "${out# }"; }
 
 step_fetch() {
-  local zone; zone=$(zone_of); [ -n "$zone" ] || die "no VM to fetch from"
+  local zone; zone=$(zone_of) || die "$GCLOUD_FAILED"; [ -n "$zone" ] || die "no VM to fetch from"
   mkdir -p "$LOCAL_OUT"
   log "copying dooly-out/ and the logs to $LOCAL_OUT"
   gssh "cd ~ && tar -c --ignore-failed-read --transform 's,^$REMOTE/,,' $REMOTE/dooly-out *.log 2>/dev/null" | tar -x -C "$LOCAL_OUT" \
@@ -199,10 +219,25 @@ step_fetch() {
 }
 
 step_down() {
-  local zone; zone=$(zone_of)
+  local zone; zone=$(zone_of) || die "$GCLOUD_FAILED; the VM may still be up (it deletes itself after $MAX_RUN): $0 down"
   [ -n "$zone" ] || { log "no VM to delete"; return 0; }
   log "deleting it in $zone"
   gcloud compute instances delete "$VM" --project "$PROJECT" --zone "$zone" --quiet
+}
+
+finish_all() {  # `all` on exit, also after a failure: fetch, then delete the VM, through gcloud hiccups
+  local rc=$? zone="" i
+  for i in 1 2 3 4 5; do
+    zone=$(zone_of) && break
+    zone=FAILED; [ $i = 5 ] || { log "$GCLOUD_FAILED; trying again in 30 s"; sleep 30; }
+  done
+  if [ "$zone" = FAILED ]; then
+    log "gave up reaching gcloud: the VM may still be up (it deletes itself after $MAX_RUN); then: $0 fetch; $0 down"
+  elif [ -n "$zone" ]; then
+    (step_fetch) || true                      # subshells: a die in them must not skip the delete
+    (step_down) || log "could not delete the VM: $0 down"
+  fi
+  exit "$rc"
 }
 
 STEP=all
@@ -210,6 +245,7 @@ case ${1:-} in up|setup|run|exec|fetch|down|ssh|all) STEP=$1; shift ;; --|"") ;;
   *) die "unknown step '$1' (up, setup, run, exec, fetch, down, ssh, all)" ;; esac
 [ "${1:-}" = -- ] && shift
 RC=1
+zone_of >/dev/null || die "$GCLOUD_FAILED: cannot list the VMs of project $PROJECT"
 case $STEP in
   up) step_up ;;
   setup) step_setup ;;
@@ -218,11 +254,11 @@ case $STEP in
         start_detached exec "$(quoted "$@")"; exit "$RC" ;;
   fetch) step_fetch ;;
   down) step_down ;;
-  ssh) zone=$(zone_of); [ -n "$zone" ] || die "no VM $VM"
+  ssh) zone=$(zone_of) || die "$GCLOUD_FAILED"; [ -n "$zone" ] || die "no VM $VM"
        exec gcloud compute ssh "$VM" --project "$PROJECT" --zone "$zone" ;;
   all)
     if [ "${KEEP:-}" != 1 ]; then
-      trap 'rc=$?; [ -n "$(zone_of)" ] && { step_fetch || true; step_down; }; exit $rc' EXIT
+      trap finish_all EXIT
     fi
     step_up; step_setup
     start_detached run "docker/dooly-docker.sh test && docker/example.sh $(quoted "$@")"
