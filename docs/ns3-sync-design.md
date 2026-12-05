@@ -74,8 +74,7 @@ starting state would not be idle:
   switch would interfere. DoolySim simulates one replica, so there is no second
   source of traffic.
 
-Both are listed as stretch goals in the proposal and are exactly what the
-persistent-process design below would enable.
+Both would need the persistent-process design below.
 
 ## Consequences of the query model
 
@@ -96,8 +95,8 @@ persistent-process design below would enable.
 * **What the duration includes.** Only time on the network. The profiled
   measurement of an AllReduce includes the reduction arithmetic and launch
   overhead on the GPU; the ns-3 number does not. This is the main systematic
-  difference to expect when the two backends are compared, and the comparison
-  should say so.
+  difference to expect when the two backends are compared
+  ([ns3-evaluation.md](ns3-evaluation.md)).
 * **Failures are loud.** If the binary is missing, the topology is invalid, or the
   collective does not complete (a dropped packet or the `--max-sim-seconds`
   guard), `run_collective` raises `Ns3RunnerError` and the simulation stops.
@@ -118,8 +117,8 @@ persistent-process design below would enable.
 
 ## A tighter coupling: the persistent ns-3 process
 
-The stretch goal in the proposal is one long-running ns-3 process that DoolySim
-talks to over RPC. It is worth writing down what that buys and what it costs,
+A tighter coupling would be one long-running ns-3 process that DoolySim talks
+to over RPC. It is worth writing down what that buys and what it costs,
 because it is not simply "the same thing without the process launch".
 
 **What it buys.** A single ns-3 run that lives as long as the serving

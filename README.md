@@ -50,28 +50,28 @@ some kernels the first time they are used. The Docker image
   import it before profiling so that only what it does not have yet is measured, and send what
   you add as a pull request ([how](docs/how-to-contribute.md)).
 
-## ns-3 network backend (experimental)
+## ns-3 network backend
 
-`ns3_backend/` holds a standalone ns-3 scenario that simulates one collective
-(ring AllReduce, ReduceScatter, AllGather, or a single transfer) over a
-configurable accelerator fabric and reports its completion time, so that
-collective-communication latency can come from a packet-level network model
-instead of profiled measurements. It builds without GPUs:
+DoolySim can take the time of each tensor-parallel collective (AllReduce,
+AllGather, ReduceScatter) from an ns-3 simulation of a described network
+instead of from profiled measurements, so topologies, link speeds and
+contention that were never measured can be studied. The profiled lookup stays
+the default; `--network-backend ns3 --network-config <topology.json>` switches
+a run to ns-3. It builds and runs without a GPU:
 
 ```bash
 ns3_backend/setup_ns3.sh      # minimal ns-3.49 into ~/ns-3-dev
 ns3_backend/build.sh          # ns3_backend/build/dooly-collective
-python -m pytest doolysim/tests/ns3_analytical_test.py doolysim/tests/ns3_ring_test.py -q
-python -m doolysim.network.overhead --md docs/ns3-overhead.md   # runtime/memory cost of ns-3
+python -m pytest doolysim/tests -q
 ```
 
-See [ns3_backend/README.md](./ns3_backend/README.md) for the topology and
-result schemas and what the model does and does not capture.
-[docs/ns3-overhead.md](./docs/ns3-overhead.md) reports what the simulation
-costs in wall time and memory per collective, and
-[docs/ns3-sync-design.md](./docs/ns3-sync-design.md) explains how DoolySim
-and ns-3 hand time to each other. To price a serving simulation's collectives
-with ns-3, see [doolysim/README.md](./doolysim/README.md#4-price-collectives-with-ns-3-instead-of-profiles-optional).
+Running it with DoolySim: [doolysim/README.md](./doolysim/README.md#4-price-collectives-with-ns-3-instead-of-profiles-optional).
+The interface, message sizes and tests: [docs/network-backend.md](./docs/network-backend.md).
+The topology and result formats and what the network model captures:
+[ns3_backend/README.md](./ns3_backend/README.md). How DoolySim and ns-3 share
+time: [docs/ns3-sync-design.md](./docs/ns3-sync-design.md). What a simulation
+costs: [docs/ns3-overhead.md](./docs/ns3-overhead.md). A comparison with
+profiled A100 collectives: [docs/ns3-evaluation.md](./docs/ns3-evaluation.md).
 
 ## Repository layout
 
@@ -87,7 +87,7 @@ dooly/
 │   ├── benchmark/      # real-vLLM measurement and simulation runners
 │   ├── analysis/       # result summaries
 │   ├── tools/          # workload generation and an alternative predictor
-│   ├── network/        # ns-3 runner + analytical ring model
+│   ├── network/        # network backends: profile lookup, ns-3 runner, message sizes
 │   ├── tests/          # ns-3 network backend tests (pytest)
 │   ├── cli.py          # `python -m doolysim.cli`
 │   └── estimator.py    # `python -m doolysim.estimator`

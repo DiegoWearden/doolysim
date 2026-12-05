@@ -29,13 +29,6 @@ simulator use the GPU and engine given with `--device` and `--engine`, by defaul
 the database has for the deployment; collectives use the topology given with `--topology`, by
 default the one the deployment's collectives were recorded under.
 
-## Network backends
-
-Collective latencies can come from the profiled database (default) or from an ns-3
-simulation of a described network: `--network-backend ns3 --network-config
-examples/network/ring-8.json`. See [docs/network-backend.md](../docs/network-backend.md) and
-[docs/ns3-sync-design.md](../docs/ns3-sync-design.md).
-
 ## Quick start
 
 ### 1. Train models and generate the prediction cache
@@ -151,5 +144,7 @@ doolysim/
 ├── emulator/       # fake CUDA/vLLM pieces for running vLLM's scheduler on the CPU
 ├── benchmark/      # real-vLLM measurement and simulation runners
 ├── analysis/       # result summaries
-└── tools/          # workload generation and an alternative predictor
+├── network/        # network backends: profile lookup, ns-3 runner, message sizes
+├── tests/          # ns-3 network backend tests (pytest)
+└── tools/          # workload generation, an alternative predictor, network sweep
 ```
