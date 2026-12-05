@@ -4,9 +4,8 @@ Runs ``dooly-collective`` over a grid of topologies and message sizes and
 reports, per cell, the simulated completion time next to the simulator's
 own cost: the ns-3 event loop's wall time (``wall_time_ms`` from the
 scenario), the end-to-end time DoolySim waits for the subprocess (launch,
-topology load, run, JSON parse), and the peak resident set size.  This is
-the "runtime and memory overhead introduced by ns-3" report of the
-evaluation plan.
+topology load, run, JSON parse), and the peak resident set size.  The result is
+``docs/ns3-overhead.md``.
 
     python -m doolysim.network.overhead                      # table on stdout
     python -m doolysim.network.overhead --md docs/ns3-overhead.md --csv overhead.csv

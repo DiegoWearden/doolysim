@@ -115,6 +115,7 @@ Examples live in `examples/network/`:
 | File | Shape |
 | --- | --- |
 | `ring-2/4/8.json` | ranks in a ring, 400 Gbps links |
+| `pcie-a100-2.json` | 2 ranks on one link fitted to NCCL AllReduce on two PCIe A100s |
 | `ring-4-slow-link.json` | ring with one 100 Gbps link |
 | `star-8.json` | eight ranks on one switch |
 | `two-switch-8.json` | four ranks per switch, one inter-switch link; with `--ring-order=0,4,1,5,2,6,3,7` every ring edge crosses that link |

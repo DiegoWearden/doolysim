@@ -58,6 +58,7 @@ links with `rate`, `delay` and `queue_bytes`. The schema is in
 | File | Shape |
 |---|---|
 | `ring-2/4/8.json` | Ring of 2, 4 or 8 ranks |
+| `pcie-a100-2.json` | 2 ranks on one link fitted to two A100s over PCIe ([evaluation](ns3-evaluation.md)) |
 | `ring-4-slow-link.json` | 4-ring with one 100 Gbps link among 400 Gbps links |
 | `star-8.json` | 8 ranks around one switch |
 | `two-switch-8.json` | Two switches of 4 ranks joined by one inter-switch link |

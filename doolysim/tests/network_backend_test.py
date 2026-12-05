@@ -21,7 +21,7 @@ NET = Path(__file__).resolve().parents[2] / "examples" / "network"
 
 
 # --------------------------------------------------------------------------
-# Message-size derivation (independent of ns-3, as the proposal requires)
+# Message-size derivation (independent of ns-3)
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize("dtype,want", [
     ("bfloat16", 2), ("float16", 2), ("float32", 4), ("float64", 8),
