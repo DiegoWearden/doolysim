@@ -15,6 +15,7 @@ os.environ["VLLM_ENABLE_V1_MULTIPROCESSING"] = "0"
 from vllm import LLM
 from doolyprof.profiler.utils.gpu_memory import engine_memory_fraction
 from doolyprof.profiler.utils.topology import group_topology
+from doolyprof.profiler.utils import cpu_pin
 from vllm.distributed.parallel_state import get_tp_group
 
 # Dtype to bytes mapping
@@ -357,6 +358,30 @@ def _run_profiling_on_worker_standalone(
     Standalone worker function for profiling (not a class method).
     This runs inside each worker process via collective_rpc.
 
+    While it measures, the worker's thread runs only on physical CPU cores no other rank of the
+    group uses (cpu_pin.limit_comm_rank): the timing includes the host's launch of each call,
+    which takes about twice as long when two spinning ranks share a core's hardware threads.
+    """
+    tp_group = get_tp_group()
+    limit = None
+    if config_dict.get('pin_cpus', True):
+        limit = cpu_pin.limit_comm_rank(tp_group.cpu_group, tp_group.rank_in_group)
+    try:
+        return _profile_on_worker(config_dict, plan_info, profile_flags, tp_size, backend, topology)
+    finally:
+        if limit is not None:
+            limit.restore()
+
+
+def _profile_on_worker(
+    config_dict: Dict[str, Any],
+    plan_info: Dict[str, Dict[str, Any]],
+    profile_flags: Dict[str, bool],
+    tp_size: int,
+    backend: str,
+    topology: str,
+) -> List[Dict]:
+    """
     Every recorded collective variant in ``plan_info`` (CommProfiler.plan) is
     replayed through the same engine method it was recorded from, on this
     real TP group, with its recorded arguments and every swept dimension set
@@ -453,6 +478,9 @@ class CommProfilingConfig:
     # or "amortized" (measure_iters back-to-back between two events, single
     # sync, divided by iters). Additive experiment-only option.
     comm_timing: str = "isolated"
+    # Keep each rank's timing thread on physical CPU cores of its own while it measures
+    # (doolyprof/profiler/utils/cpu_pin.py; DOOLY_COMM_PIN_CPUS=0 also turns it off).
+    pin_cpus: bool = True
     
     def __post_init__(self):
         if self.dtype is None:
@@ -615,6 +643,7 @@ class CommProfiler:
             'measure_iters': config.measure_iters,
             'max_size': config.max_size,
             'comm_timing': getattr(config, 'comm_timing', 'isolated'),
+            'pin_cpus': getattr(config, 'pin_cpus', True),
         }
 
         # Prepare profile flags
