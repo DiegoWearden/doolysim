@@ -2,7 +2,7 @@ from pathlib import Path
 import pytest
 from doolysim.network.factory import build_network_backend
 
-NET = Path(__file__).resolve().parents[1] / "examples" / "network"
+NET = Path(__file__).resolve().parents[2] / "examples" / "network"
 
 
 def test_profile_is_none():

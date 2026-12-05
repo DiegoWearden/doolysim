@@ -20,7 +20,7 @@ The ns-3 backend runs on Linux and macOS. You need `git`, `cmake` >= 3.20,
 ```bash
 ns3_backend/setup_ns3.sh   # clones and installs a minimal ns-3.49 (a few minutes)
 ns3_backend/build.sh       # builds ns3_backend/build/dooly-collective
-python -m pytest tests -q  # sanity check, no GPU or vLLM needed
+python -m pytest doolysim/tests -q  # sanity check, no GPU or vLLM needed
 ```
 
 The Python side finds the binary at `ns3_backend/build/dooly-collective` or at
@@ -112,14 +112,14 @@ The result is the bytes of the **rank-local input tensor**, which is what
 
 | Test file | Covers |
 |---|---|
-| `test_message_size.py` | Byte derivation, dtypes, collective names (no ns-3). |
-| `test_network_backend.py`, `test_network_factory.py` | Interface, adapter, config validation. |
-| `test_predictor_network.py` | Predictor byte math; ns-3 backend equals the standalone runner. |
-| `test_ns3_analytical.py`, `test_ns3_ring.py` | Single flow, ring vs. analytical model, contention, topology and rate changes, determinism. |
+| `message_size_test.py` | Byte derivation, dtypes, collective names (no ns-3). |
+| `network_backend_test.py`, `network_factory_test.py` | Interface, adapter, config validation. |
+| `predictor_network_test.py` | Predictor byte math; ns-3 backend equals the standalone runner. |
+| `ns3_analytical_test.py`, `ns3_ring_test.py` | Single flow, ring vs. analytical model, contention, topology and rate changes, determinism. |
 
-`tests/` is gitignored; add new test files with `git add -f`. A regression
-test of the profile backend against a real database still needs the vLLM
-environment.
+The tests live in `doolysim/tests/`, as DoolyProf's live in `doolyprof/tests/`,
+and run with pytest. A regression test of the profile backend against a real
+database still needs the vLLM environment.
 
 ## Evaluation sweep
 

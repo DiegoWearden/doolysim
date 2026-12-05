@@ -17,7 +17,7 @@ from doolysim.network.message_size import (collective_type, derive_message_bytes
                                            dtype_bytes, workload_value)
 from doolysim.network.ns3_backend import Ns3Backend
 
-NET = Path(__file__).resolve().parents[1] / "examples" / "network"
+NET = Path(__file__).resolve().parents[2] / "examples" / "network"
 
 
 # --------------------------------------------------------------------------

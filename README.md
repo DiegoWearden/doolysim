@@ -61,7 +61,7 @@ instead of profiled measurements. It builds without GPUs:
 ```bash
 ns3_backend/setup_ns3.sh      # minimal ns-3.49 into ~/ns-3-dev
 ns3_backend/build.sh          # ns3_backend/build/dooly-collective
-python -m pytest tests/test_ns3_analytical.py tests/test_ns3_ring.py -q
+python -m pytest doolysim/tests/ns3_analytical_test.py doolysim/tests/ns3_ring_test.py -q
 python -m doolysim.network.overhead --md docs/ns3-overhead.md   # runtime/memory cost of ns-3
 ```
 
@@ -88,10 +88,10 @@ dooly/
 │   ├── analysis/       # result summaries
 │   ├── tools/          # workload generation and an alternative predictor
 │   ├── network/        # ns-3 runner + analytical ring model
+│   ├── tests/          # ns-3 network backend tests (pytest)
 │   ├── cli.py          # `python -m doolysim.cli`
 │   └── estimator.py    # `python -m doolysim.estimator`
 ├── ns3_backend/        # dooly-collective ns-3 scenario (C++), build scripts
-├── tests/              # pytest suite (ns-3 backend)
 ├── docker/             # Docker image recipe, runner script (dooly-docker.sh), example.sh, docs
 └── examples/
     ├── network/        # topology files for the ns-3 backend
