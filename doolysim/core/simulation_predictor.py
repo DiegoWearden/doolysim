@@ -64,6 +64,7 @@ class SimulationPredictor:
         kv_cache_dtype: str = "auto",
         device: Optional[str] = None,
         engine: Optional[str] = None,
+        network_backend=None,
     ):
         """Initialize latency estimator.
 
@@ -81,6 +82,8 @@ class SimulationPredictor:
                 dtype it selects the profiled_models row, so a database that
                 holds several deployments of one model never mixes them.
         """
+        self.network_backend = network_backend  # None = profiled lookup (default)
+        self.last_comm_ms = 0.0  # communication part of the last estimate_step_latency()
         self.model_name = model_name
         self.backend = backend
         self.vllm_config = vllm_config
@@ -387,6 +390,17 @@ class SimulationPredictor:
         
         return num_elements
 
+    def _network_collective_latency(self, op_name, dim_param, num_dims, num_elements) -> float:
+        """Latency (ms) of one collective from the configured network backend.
+        ``num_elements`` is the NUM_TOKS/NUM_REQS value (see _calculate_collective_size)."""
+        from doolysim.network.backend import CollectiveRequest
+        from doolysim.network.message_size import collective_type, derive_message_bytes
+        cfg = self.collective_configs[(op_name, dim_param, num_dims)]
+        nbytes = derive_message_bytes(cfg['batch_param'], cfg['model_config_dim'], self.dtype_name,
+                                      num_tokens=num_elements, num_requests=num_elements)
+        req = CollectiveRequest(collective_type(op_name), self.tp_size, nbytes)
+        return self.network_backend.collective_time(req).completion_time_ns / 1e6
+
     def _estimate_collective_latency(
         self,
         op_name: str,
@@ -394,6 +408,9 @@ class SimulationPredictor:
         num_dims: int,
         num_elements: int
     ) -> float:
+        if self.network_backend is not None:
+            return self._network_collective_latency(op_name, dim_param, num_dims, num_elements)
+
         dim_str = "None" if dim_param is None or (isinstance(dim_param, float) and np.isnan(dim_param)) else str(int(dim_param))
         model_key = f"{op_name}_dim{dim_str}_ndims{int(num_dims)}"
 
@@ -529,6 +546,7 @@ class SimulationPredictor:
                     print(f"  [Comm {op_name}] feature={num_elements}, latency={op_latency:.3f}ms × {count} = {contribution:.3f}ms")
 
             total_latency_ms += comm_latency_ms
+            self.last_comm_ms = comm_latency_ms
 
             if is_verbose() and comm_latency_ms > 0 and step_id == 0:
                 print(f"  Total comm overhead: {comm_latency_ms:.3f}ms")

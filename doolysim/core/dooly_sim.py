@@ -34,6 +34,7 @@ class DoolySim:
         device: Optional[str] = None,  # GPU of the measurements (default: the database's only one)
         engine: Optional[str] = None,  # serving engine and version of the measurements (default: the only one)
         cpu_overhead: float = 10.0,
+        network_backend=None,  # None = profiled collective latencies
         use_actual_process_outputs: bool = True  # Use actual vLLM process_outputs for CPU overhead
     ):
         cache_dir = cache_dir or os.environ.get("DOOLYSIM_CACHE_DIR")
@@ -89,6 +90,7 @@ class DoolySim:
             kv_cache_dtype=str(cache_cfg.cache_dtype),
             device=device,
             engine=engine,
+            network_backend=network_backend,
         )
 
         # Tracking (all in milliseconds)
@@ -244,6 +246,7 @@ class DoolySim:
                 # 5. Estimate the step duration 
                 has_prefill = len(sched_output.scheduled_new_reqs) > 0 or any(sched_output.scheduled_cached_reqs.is_context_phase(req_id) for req_id in sched_output.scheduled_cached_reqs.req_ids)
 
+                self.latency_estimator.last_comm_ms = 0.0
                 gpu_latency_ms = self.latency_estimator.estimate_step_latency(
                     sched_output=sched_output,
                     step_id=step_id
@@ -323,6 +326,7 @@ class DoolySim:
                     preempted_req_ids=preempted,
                     waiting_count=len(self.scheduler.waiting),
                     running_count=len(self.scheduler.running),
+                    comm_time_ms=self.latency_estimator.last_comm_ms,
                 )
                 result.steps.append(step_record)
                 

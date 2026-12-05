@@ -50,6 +50,29 @@ some kernels the first time they are used. The Docker image
   import it before profiling so that only what it does not have yet is measured, and send what
   you add as a pull request ([how](docs/how-to-contribute.md)).
 
+## ns-3 network backend (experimental)
+
+`ns3_backend/` holds a standalone ns-3 scenario that simulates one collective
+(ring AllReduce, ReduceScatter, AllGather, or a single transfer) over a
+configurable accelerator fabric and reports its completion time, so that
+collective-communication latency can come from a packet-level network model
+instead of profiled measurements. It builds without GPUs:
+
+```bash
+ns3_backend/setup_ns3.sh      # minimal ns-3.49 into ~/ns-3-dev
+ns3_backend/build.sh          # ns3_backend/build/dooly-collective
+python -m pytest tests/test_ns3_analytical.py tests/test_ns3_ring.py -q
+python -m doolysim.network.overhead --md docs/ns3-overhead.md   # runtime/memory cost of ns-3
+```
+
+See [ns3_backend/README.md](./ns3_backend/README.md) for the topology and
+result schemas and what the model does and does not capture.
+[docs/ns3-overhead.md](./docs/ns3-overhead.md) reports what the simulation
+costs in wall time and memory per collective, and
+[docs/ns3-sync-design.md](./docs/ns3-sync-design.md) explains how DoolySim
+and ns-3 hand time to each other. To price a serving simulation's collectives
+with ns-3, see [doolysim/README.md](./doolysim/README.md#4-price-collectives-with-ns-3-instead-of-profiles-optional).
+
 ## Repository layout
 
 ```
@@ -64,10 +87,14 @@ dooly/
 │   ├── benchmark/      # real-vLLM measurement and simulation runners
 │   ├── analysis/       # result summaries
 │   ├── tools/          # workload generation and an alternative predictor
+│   ├── network/        # ns-3 runner + analytical ring model
 │   ├── cli.py          # `python -m doolysim.cli`
 │   └── estimator.py    # `python -m doolysim.estimator`
+├── ns3_backend/        # dooly-collective ns-3 scenario (C++), build scripts
+├── tests/              # pytest suite (ns-3 backend)
 ├── docker/             # Docker image recipe, runner script (dooly-docker.sh), example.sh, docs
 └── examples/
+    ├── network/        # topology files for the ns-3 backend
     ├── traces/         # example tainted traces (output of run-tracer, input of run-profiler)
     └── workload/       # example workload for DoolySim: openchat ShareGPT-4 at 1 request/s
 ```
