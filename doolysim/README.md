@@ -34,7 +34,7 @@ default the one the deployment's collectives were recorded under.
 Collective latencies can come from the profiled database (default) or from an ns-3
 simulation of a described network: `--network-backend ns3 --network-config
 examples/network/ring-8.json`. See [docs/network-backend.md](../docs/network-backend.md) and
-[docs/ns3-synchronization.md](../docs/ns3-synchronization.md).
+[docs/ns3-sync-design.md](../docs/ns3-sync-design.md).
 
 ## Quick start
 
