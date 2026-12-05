@@ -75,6 +75,14 @@ def measure(path: Path, ring_order: list[int] | None, message_bytes: int,
     }
 
 
+def _shown(binary) -> str:
+    """The binary's path relative to the repository, so the report carries no home directory."""
+    try:
+        return str(Path(binary).resolve().relative_to(NET.parents[1]))
+    except (TypeError, ValueError):
+        return str(binary)
+
+
 def cpu_model() -> str:
     try:
         with open("/proc/cpuinfo") as f:
@@ -91,7 +99,7 @@ def markdown(rows: list[dict[str, Any]], collective: str, repeat: int) -> str:
         "# ns-3 backend overhead",
         "",
         f"Measured {date.today().isoformat()} on {cpu_model()} with "
-        f"`{r.find_binary()}`; median of {repeat} runs per cell, collective `{collective}`.",
+        f"`{_shown(r.find_binary())}`; median of {repeat} runs per cell, collective `{collective}`.",
         "",
         "* **sim ms**: wall time of the ns-3 event loop alone (`wall_time_ms` in the result).",
         "* **end-to-end ms**: what DoolySim waits for: process start, topology load, run, JSON parse.",

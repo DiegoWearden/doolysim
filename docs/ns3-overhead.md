@@ -1,6 +1,6 @@
 # ns-3 backend overhead
 
-Measured 2026-12-01 on 12th Gen Intel(R) Core(TM) i7-1255U with `/home/diego/Desktop/doolysim/ns3_backend/build/dooly-collective`; median of 3 runs per cell, collective `all_reduce`.
+Measured 2026-12-01 on 12th Gen Intel(R) Core(TM) i7-1255U with `ns3_backend/build/dooly-collective`; median of 3 runs per cell, collective `all_reduce`.
 
 * **sim ms**: wall time of the ns-3 event loop alone (`wall_time_ms` in the result).
 * **end-to-end ms**: what DoolySim waits for: process start, topology load, run, JSON parse.

@@ -10,7 +10,7 @@ import pytest
 
 from doolysim.network import ns3_runner as r
 
-NET = Path(__file__).resolve().parents[1] / "examples" / "network"
+NET = Path(__file__).resolve().parents[2] / "examples" / "network"
 RING = {n: NET / f"ring-{n}.json" for n in (2, 4, 8)}
 
 pytestmark = pytest.mark.skipif(r.find_binary() is None,

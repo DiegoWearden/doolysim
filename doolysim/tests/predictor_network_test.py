@@ -13,7 +13,7 @@ from doolysim.network import CollectiveRequest, NetworkBackend, CollectiveResult
 from doolysim.network import ns3_runner as r
 from doolysim.network.ns3_backend import Ns3Backend
 
-NET = Path(__file__).resolve().parents[1] / "examples" / "network"
+NET = Path(__file__).resolve().parents[2] / "examples" / "network"
 
 
 def _predictor_cls():

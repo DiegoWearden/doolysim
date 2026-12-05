@@ -15,7 +15,7 @@ ninja-build git` or `brew install cmake ninja`.
 ```bash
 ns3_backend/setup_ns3.sh     # clone + build + install a minimal ns-3.49 into ~/ns-3-dev
 ns3_backend/build.sh         # build ns3_backend/build/dooly-collective against it
-python -m pytest tests/test_ns3_ring.py -q
+python -m pytest doolysim/tests/ns3_ring_test.py -q
 ```
 
 Both scripts honour `NS3_DIR` and `NS3_PREFIX` if you keep ns-3 elsewhere.

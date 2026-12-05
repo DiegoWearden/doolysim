@@ -61,7 +61,7 @@ What *is* inside one collective, and what the scenario therefore does model, is
 every packet of every rank in flight at once: ring edges sharing a link
 direction, switch ports forwarding several flows, queues filling, credits
 stalling senders. That is where contention lives for a single replica, and the
-contention test in `tests/test_ns3_ring.py` shows it changing completion time by
+contention test in `doolysim/tests/ns3_ring_test.py` shows it changing completion time by
 about four times when the ring crosses a two-switch uplink.
 
 Two things are deliberately *not* modelled, and they are the cases where the

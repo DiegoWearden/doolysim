@@ -36,9 +36,7 @@ hierarchy_output.json
 
 # Local working dirs (root-level scratch; the package's own tests live in doolyprof/tests/)
 local/
-/tests/*
-# ...except the ns-3 network backend's tests (python -m pytest tests, see README)
-!/tests/test_*.py
+/tests/
 
 # CLAUDE / agent files
 .claude/
@@ -52,6 +50,3 @@ dataset/
 
 # Logos the README shows
 !/assets/logos/*.png
-
-# Local virtualenvs
-.venv*/
